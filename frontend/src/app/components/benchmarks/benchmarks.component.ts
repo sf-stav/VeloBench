@@ -6,6 +6,9 @@ import { SessionAnalysis, SessionGroup, SessionMeta } from '../../types';
 import { categoryColor } from '../../services/charts.service';
 import { regimeLabel as regimeLabelOf, regimeOrder } from '../../services/regimes';
 import { SessionsUiState } from '../../services/sessions-ui.service';
+import { copyToClipboard, copyToClipboardSync } from '../../util';
+
+type CopyStatus = 'copying' | 'copied' | 'ready' | 'error';
 
 @Component({
   selector: 'app-benchmarks',
@@ -87,6 +90,13 @@ export class BenchmarksComponent implements OnInit, OnDestroy {
   /** Analysis status per session id (running/done/error). */
   analyses = signal<Map<string, SessionAnalysis>>(new Map());
   selected = signal<string | null>(null);
+  /** Per-session status for the "Copy text" button on the Sessions index. */
+  copyStates = signal<Map<string, CopyStatus>>(new Map());
+  /** Brief error/guidance banner when copying a text report fails. */
+  copyNote = signal('');
+  private copyTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Fallback buffer when clipboard write fails after a slow fetch so a second click copies synchronously. */
+  private pendingCopy = new Map<string, string>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   // ---------- filters (state lives in SessionsUiState; survives back-nav) --
@@ -305,6 +315,8 @@ export class BenchmarksComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.stopPolling();
+    for (const t of this.copyTimers.values()) clearTimeout(t);
+    this.copyTimers.clear();
   }
 
   async load(): Promise<void> {
@@ -374,6 +386,88 @@ export class BenchmarksComponent implements OnInit, OnDestroy {
   /** Open the analytics report for this session. */
   view(session: string): void {
     void this.router.navigate(['/analytics', session]);
+  }
+
+  copyState(session: string): CopyStatus | undefined {
+    return this.copyStates().get(session);
+  }
+
+  private setCopyState(session: string, status: CopyStatus | null, clearAfterMs = 0): void {
+    const prev = this.copyTimers.get(session);
+    if (prev != null) {
+      clearTimeout(prev);
+      this.copyTimers.delete(session);
+    }
+    const next = new Map(this.copyStates());
+    if (status === null) next.delete(session);
+    else next.set(session, status);
+    this.copyStates.set(next);
+    if (status !== null && clearAfterMs > 0) {
+      const timer = setTimeout(() => {
+        this.copyTimers.delete(session);
+        const cur = new Map(this.copyStates());
+        if (cur.get(session) === status) {
+          cur.delete(session);
+          this.copyStates.set(cur);
+          if (status === 'ready') this.pendingCopy.delete(session);
+        }
+      }, clearAfterMs);
+      this.copyTimers.set(session, timer);
+    }
+  }
+
+  private showCopyNote(msg: string): void {
+    this.copyNote.set(msg);
+    setTimeout(() => {
+      if (this.copyNote() === msg) this.copyNote.set('');
+    }, 5000);
+  }
+
+  /** Fetch the session's plain-text report and copy it to the clipboard. */
+  async copyTextReport(g: SessionGroup): Promise<void> {
+    const sid = g.session;
+    // If a previous fetch succeeded but the browser rejected the delayed
+    // clipboard write, fulfill it synchronously right inside this click.
+    const pending = this.pendingCopy.get(sid);
+    if (pending !== undefined) {
+      this.pendingCopy.delete(sid);
+      const ok = copyToClipboardSync(pending) || (await copyToClipboard(pending));
+      if (ok) {
+        this.copyNote.set('');
+        this.setCopyState(sid, 'copied', 2000);
+      } else {
+        this.setCopyState(sid, 'error', 3000);
+        this.showCopyNote('Copy failed — browser blocked clipboard access. Open View → Text to copy manually.');
+      }
+      return;
+    }
+
+    if (this.copyState(sid) === 'copying') return;
+    this.setCopyState(sid, 'copying');
+    try {
+      const view = await this.api.getAnalysisView(sid, 'all', null);
+      const text = typeof view?.textReport === 'string' ? view.textReport : '';
+      if (!text) {
+        this.setCopyState(sid, 'error', 3000);
+        this.showCopyNote('Text report is empty for this session.');
+        return;
+      }
+      const ok = await copyToClipboard(text);
+      if (ok) {
+        this.copyNote.set('');
+        this.setCopyState(sid, 'copied', 2000);
+      } else {
+        this.pendingCopy.set(sid, text);
+        this.setCopyState(sid, 'ready', 15000);
+        this.showCopyNote('Text report ready — click the button once more to copy it to the clipboard.');
+      }
+    } catch (e) {
+      console.warn('copy text report', e);
+      this.setCopyState(sid, 'error', 3000);
+      this.showCopyNote(
+        'Could not fetch text report: ' + (e instanceof Error ? e.message : String(e)),
+      );
+    }
   }
 
   /** Tooltip for the mini regime strip: "Code 61% · Prose 32% · …". */

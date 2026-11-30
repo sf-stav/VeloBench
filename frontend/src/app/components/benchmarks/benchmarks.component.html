@@ -88,6 +88,10 @@
     </div>
   }
 
+  @if (copyNote()) {
+    <div class="copy-note card mono small" role="status">{{ copyNote() }}</div>
+  }
+
   @if (sessions().length && filteredSessions().length === 0) {
     <div class="empty muted card">No sessions match the current filters.</div>
   }
@@ -164,6 +168,21 @@
                 <button class="btn" disabled>…</button>
               } @else {
                 <button class="btn primary" (click)="view(g.session); $event.stopPropagation()">View</button>
+                <button class="btn copy-btn"
+                        type="button"
+                        [class.copied]="copyState(g.session) === 'copied'"
+                        [class.copy-err]="copyState(g.session) === 'error'"
+                        [disabled]="copyState(g.session) === 'copying'"
+                        (click)="copyTextReport(g); $event.stopPropagation()"
+                        title="Copy this session's text report to the clipboard">
+                  @switch (copyState(g.session)) {
+                    @case ('copying') { Copying… }
+                    @case ('copied') { Copied ✓ }
+                    @case ('ready') { Click to copy }
+                    @case ('error') { Failed }
+                    @default { Copy text }
+                  }
+                </button>
                 @if (a && a.status === 'done') {
                   <button class="btn" (click)="analyze(g); $event.stopPropagation()"
                           [title]="'Re-run the AI-assisted analysis with the configured helper model (' + helperName() + ') — not the generation model'">{{ isStale(g) ? 'Re-analyze with ' + helperName() : 'Re-run with ' + helperName() }}</button>

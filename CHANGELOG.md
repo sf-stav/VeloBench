@@ -3,6 +3,17 @@
 High-level release notes for VeloBenchmark. Minor bug fixes and small optimizations are grouped under
 generic language where they aren't individually notable.
 
+## v0.4.3 — one-click copy of session text reports
+
+- **Copy text button on every Benchmarks row.** Each saved session in the Benchmarks list
+  now has a **Copy text** button that fetches and copies its plain-text report straight to
+  the clipboard without opening the analytics page, with copied/error state feedback.
+- **Clipboard fallback over HTTP / LAN.** Uses `navigator.clipboard` on secure contexts and
+  falls back to a synchronous textarea copy when accessed over plain HTTP on a local
+  network (with a second-click prompt if the browser rejects async clipboard writes).
+- **Docs updated.** `docs/user-manual.md` documents the new **Copy text** action in the
+  Benchmarks list.
+
 ## v0.4.2 — context-fill steps can ask a question
 
 - **Context-fill steps take an appended prompt.** A fill step previously produced pure

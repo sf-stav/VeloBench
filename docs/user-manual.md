@@ -187,8 +187,9 @@ test; filter chips group the list (provider names are matched
 case-insensitively, so "DeepSeek" and "Deepseek" are one provider). The header
 counts what is actually visible: *N on this page · M matching · K total*.
 Filters and page position survive leaving and returning from a report. Open a
-session to jump into its analytics; sessions can be renamed, favourited and
-deleted here.
+session to jump into its analytics, or use **Copy text** on any row to copy its
+plain-text report directly to the clipboard; sessions can also be renamed,
+categorized and deleted here.
 
 ## Session analytics — what each report shows
 
