@@ -1,4 +1,4 @@
-import { Component, OnInit, AfterViewChecked, ElementRef, ViewChild, computed, signal } from '@angular/core';
+import { Component, OnInit, AfterViewChecked, ElementRef, ViewChild, computed, signal, effect } from '@angular/core';
 import { RouterOutlet, RouterLink, RouterLinkActive, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { SettingsService } from './services/settings.service';
@@ -65,7 +65,18 @@ export class AppComponent implements OnInit, AfterViewChecked {
     private session: ChatSessionService,
     private api: ApiService,
     private router: Router,
-  ) {}
+  ) {
+    // Keep the topbar selection aligned with the model the engine is ACTUALLY
+    // serving: whenever the active PROVIDER changes (app load, topbar switch,
+    // Settings "Use"), if a saved model under that provider matches the served
+    // /models id 100%, select it — a session override, no confirmation. A
+    // same-provider manual model pick keeps the same provider reference, so it
+    // does not re-fire and is left untouched.
+    effect(() => {
+      const p = this.settingsService.activeProvider();
+      if (p) void this.settingsService.alignSelectionToServedModel();
+    });
+  }
 
   /** Telemetry receiver indicator (topbar): green when listening, a
    *  "client" badge when an engine POSTed within the last 30 s. */
@@ -140,5 +151,9 @@ export class AppComponent implements OnInit, AfterViewChecked {
     // default stays untouched so "New Chat" can snap back to it.
     this.settingsService.setSessionConfig(providerId, modelId);
     await this.session.newChat();
+    // Re-selecting (even within the same provider) must still snap the model to
+    // what the engine actually serves — the provider-ref effect only fires on a
+    // provider change, so do it here for every explicit selection.
+    void this.settingsService.alignSelectionToServedModel();
   }
 }

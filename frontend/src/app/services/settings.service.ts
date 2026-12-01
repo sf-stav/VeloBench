@@ -153,6 +153,41 @@ export class SettingsService {
     this.sessionConfig.set(null);
   }
 
+  /** If the active provider's engine (`/models`) serves a model whose id
+   *  matches — 100% — a SAVED model entry under that provider, make that entry
+   *  the current (session) selection so the dropdown shows the real model.
+   *  Bounded + silent: a down/slow engine times out and leaves the selection
+   *  untouched; it can never hang the UI or fail anything. Never asks for
+   *  confirmation (a convenience, not a destructive change). */
+  async alignSelectionToServedModel(): Promise<void> {
+    const p = this.activeProvider();
+    if (!p) return;
+    const providerId = p.id;
+    // Abort the probe after 4 s so a down/black-hole engine can neither hang
+    // the UI nor hold a connection. Any failure leaves the selection untouched.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    let r: { data?: Array<{ id: string }> } | null = null;
+    try {
+      r = await this.api.getModels(providerId, ctrl.signal);
+    } catch {
+      r = null;
+    } finally {
+      clearTimeout(timer);
+    }
+    // The provider may have changed while the probe was in flight — do not
+    // fight a newer selection with a stale result.
+    const cur = this.activeProvider();
+    if (!cur || cur.id !== providerId) return;
+    const served = r?.data?.[0]?.id;
+    if (!served) return;
+    const match = cur.models.find((m) => m.id === served);
+    if (!match) return; // no saved entry matches the served model
+    const key = `${providerId}::${modelUid(match)}`;
+    if (this.currentConfigKey() === key) return; // already aligned
+    this.setSessionConfig(providerId, modelUid(match));
+  }
+
   // ---------- provider helpers (mutate + persist) ----------
 
   /** Insert or replace one model entry (matched by uid), persisting settings. */

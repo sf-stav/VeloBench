@@ -204,10 +204,12 @@ export class ApiService {
     });
   }
 
-  /** Provider /models — always fetched fresh (not cached). */
-  async getModels(providerId: string): Promise<{ data: Array<{ id: string; owned_by?: string }> }> {
+  /** Provider /models — always fetched fresh (not cached). An optional signal
+   *  lets callers abandon a slow/hung probe instead of holding the connection. */
+  async getModels(providerId: string, signal?: AbortSignal): Promise<{ data: Array<{ id: string; owned_by?: string }> }> {
     return this.json(API + `/api/providers/${encodeURIComponent(providerId)}/models`, {
       method: 'POST',
+      signal,
     });
   }
 

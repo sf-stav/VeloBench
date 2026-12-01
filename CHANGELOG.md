@@ -3,6 +3,22 @@
 High-level release notes for VeloBenchmark. Minor bug fixes and small optimizations are grouped under
 generic language where they aren't individually notable.
 
+## v0.4.4 — sessions record the model the engine is actually serving
+
+- **Served-model recording.** Every recorded turn (chat, WS runs, concurrency
+  tests) now asks the engine's own `/models` endpoint what it is ACTUALLY
+  serving and records that model id — so a saved session names the real model
+  even when the model was swapped out on the same endpoint after the selector
+  entry was created. When the engine is unreachable, the probe is bounded
+  (3 s) and silently falls back to the selected model id.
+- **Topbar auto-alignment.** When the active provider changes (app load,
+  topbar switch, Settings "Use"), the topbar model selection snaps to the
+  saved entry whose id matches the engine's served model (no confirmation
+  needed; a 4 s bound so a down engine never hangs the UI). A manual
+  same-provider model pick is left untouched.
+- **Headless/API runs** already resolved their model from `/models`; that
+  logic now shares the same bounded `served_model_id` probe.
+
 ## v0.4.3 — one-click copy of session text reports
 
 - **Copy text button on every Benchmarks row.** Each saved session in the Benchmarks list

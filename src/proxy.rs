@@ -233,6 +233,34 @@ pub async fn fetch_models(
     res.json().await.map_err(|e| format!("bad json: {e}"))
 }
 
+/// The model id the provider's engine is ACTUALLY serving, as reported by its
+/// own `/models` endpoint (`data[0].id`). This can differ from the model the
+/// selector points at; sessions record this so the saved model matches reality.
+pub async fn served_model_id(
+    client: &reqwest::Client,
+    provider: &Provider,
+) -> Option<String> {
+    // A probe, not a user action: never let a slow/hung /models stall the run.
+    let json = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        fetch_models(client, provider),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    first_model_from(&json)
+}
+
+/// The model id in an OpenAI-style `/models` body: `data[0].id`.
+fn first_model_from(json: &Value) -> Option<String> {
+    json.get("data")?
+        .as_array()?
+        .first()?
+        .get("id")?
+        .as_str()
+        .map(str::to_string)
+}
+
 /// Validate that a provider id exists and return its config.
 pub fn require_provider<'a>(settings: &'a Settings, id: &str) -> Result<&'a Provider, String> {
     settings
@@ -404,5 +432,27 @@ mod tests {
         let json = serde_json::to_string(&build_payload(&p, "m", &req, false)).unwrap();
         assert!(!json.contains("thinking"), "no thinking field when enabled: {json}");
         assert!(json.contains(r#""reasoning_effort":"high""#), "effort preserved: {json}");
+    }
+
+    /// `served_model_id` reads the ACTUAL served model from `data[0].id`
+    /// (real engine response shape), and degrades to None on odd bodies.
+    #[test]
+    fn first_model_from_openai_models_body() {
+        let json = serde_json::json!({
+            "object": "list",
+            "data": [{
+                "id": "DeepSeek-V4.1-Flash-1017-Mia-EXL3-2.9bpw-TP8",
+                "object": "model",
+                "created": 1796130288,
+                "owned_by": "velogb10",
+                "max_model_len": 1048576
+            }]
+        });
+        assert_eq!(
+            first_model_from(&json).as_deref(),
+            Some("DeepSeek-V4.1-Flash-1017-Mia-EXL3-2.9bpw-TP8")
+        );
+        assert_eq!(first_model_from(&serde_json::json!({ "data": [] })), None);
+        assert_eq!(first_model_from(&serde_json::json!({})), None);
     }
 }

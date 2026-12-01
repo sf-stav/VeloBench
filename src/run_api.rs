@@ -115,13 +115,7 @@ pub async fn handle(st: AppState, req: RunRequest) -> Result<axum::Json<serde_js
 
 /// The first model id from the provider's own `/models` endpoint.
 async fn first_model_id(st: &AppState, provider: &Provider) -> Option<String> {
-    let json = crate::proxy::fetch_models(&st.http, provider).await.ok()?;
-    json.get("data")?
-        .as_array()?
-        .first()?
-        .get("id")?
-        .as_str()
-        .map(str::to_string)
+    crate::proxy::served_model_id(&st.http, provider).await
 }
 
 /// Resolve the local ModelConfig entry for a model id (for reasoning/params/
@@ -443,6 +437,8 @@ async fn execute_turn(
         &stream_req,
         model_cfg,
         handle.as_ref(),
+        // run_api already resolved request.model from /models (the actual id).
+        None,
         out.clone(),
         reasoning,
         category.clone(),

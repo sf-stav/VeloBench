@@ -97,6 +97,11 @@ pub struct ConcRun {
     pub temperature: Option<f64>,
     #[serde(skip)]
     pub params: Vec<ParamOverride>,
+    /// The model the engine reported it is ACTUALLY serving (from /models),
+    /// recorded on every turn instead of the selector's model. Empty when the
+    /// engine was unreachable (falls back to `model`).
+    #[serde(skip)]
+    pub served_model: String,
 }
 
 impl ConcRun {
@@ -440,6 +445,10 @@ pub async fn start(st: &AppState, req: StartConc) -> Result<ConcRun, String> {
     .ok_or_else(|| "unknown model".to_string())?;
     let model = model_cfg.id.clone();
     let model_uid = model_cfg.uid.clone();
+    // What the engine is actually serving — recorded on every turn so the saved
+    // session names the real model, not just the selector's entry. Empty when
+    // the /models probe fails (callers fall back to the selected model id).
+    let served_model = crate::proxy::served_model_id(&st.http, &provider).await.unwrap_or_default();
     let workers = req.workers.clamp(1, 64) as usize;
     let repeats = req.repeats.clamp(1, 10) as usize;
     let tg = req.tg.max(1);
@@ -527,6 +536,7 @@ pub async fn start(st: &AppState, req: StartConc) -> Result<ConcRun, String> {
         snaps: (0..workers).map(WorkerSnap::queued).collect(),
         temperature: req.temperature,
         params: run_params,
+        served_model,
     };
 
     let stop = Arc::new(AtomicBool::new(false));
@@ -826,7 +836,7 @@ async fn run_step(
     expect: String,
     expect_regex: String,
 ) -> Result<String, String> {
-    let (provider_id, model, model_uid, section, turn_label, run_temperature, run_params) = {
+    let (provider_id, model, model_uid, section, turn_label, run_temperature, run_params, served_model) = {
         let run = match st.conc.get(&run_id) {
             Some(r) => r,
             None => return Err("run vanished".into()),
@@ -847,6 +857,7 @@ async fn run_step(
             },
             run.temperature,
             run.params.clone(),
+            run.served_model.clone(),
         )
     };
     // A step without its own temperature (image steps) takes the run's.
@@ -1114,6 +1125,7 @@ async fn run_step(
         &stream_req,
         model_cfg.as_ref(),
         handle.as_ref(),
+        if served_model.is_empty() { None } else { Some(served_model.as_str()) },
         out.clone(),
         reasoning,
         category,
@@ -1311,7 +1323,7 @@ mod view_tests {
             model_uid: String::new(), fill_tokens: 0, tg: 0, workers: snaps.len(), repeats: 1, session: "s".into(),
             started_at: String::new(), finished: false, test_id: String::new(), test_title: String::new(),
             step: 1, steps: 1, step_title: String::new(), error: String::new(), snaps,
-            temperature: None, params: Vec::new(),
+            temperature: None, params: Vec::new(), served_model: String::new(),
         }
     }
 

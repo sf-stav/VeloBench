@@ -202,6 +202,11 @@ async fn run(mut socket: WebSocket, st: AppState) {
         }
     };
 
+    // Ask the engine what it is ACTUALLY serving (the selector may point at a
+    // different id). Recorded on the turn so saved sessions match reality;
+    // None (engine unreachable) falls back to the selected model id.
+    let served_model = proxy::served_model_id(&st.http, &provider).await;
+
     // Resolve the model's tokenizer (exact-count chain: local tokenizer.json
     // first, then the server's /tokenize endpoint) and construct exact
     // context-fill payloads server-side when requested.
@@ -598,7 +603,7 @@ async fn run(mut socket: WebSocket, st: AppState) {
     let session = engine.session_id().to_string();
     drop(engine);
 
-    let bench_id = record_turn(&st, &provider, &request, &stream_req, model_cfg.as_ref(), handle.as_ref(), out, reasoning, category, session, gen, was_cancelled || cancelled()).await;
+    let bench_id = record_turn(&st, &provider, &request, &stream_req, model_cfg.as_ref(), handle.as_ref(), served_model.as_deref(), out, reasoning, category, session, gen, was_cancelled || cancelled()).await;
     // Deterministic regime labels, off the WS path (background thread).
     if let Some(stored) = st.store.benchmark(&bench_id).await {
         st.store.spawn_stamp(stored);
@@ -666,6 +671,10 @@ pub(crate) async fn record_turn(
     stream_req: &StreamRequest,
     model_cfg: Option<&crate::settings::ModelConfig>,
     handle: Option<&std::sync::Arc<crate::tokenizer::TokenizerHandle>>,
+    // The model the engine reports it is actually serving (from /models). When
+    // set, it is recorded instead of the selector's model so saved sessions
+    // reflect reality (e.g. a swapped-out model on the same endpoint).
+    served_model: Option<&str>,
     out: String,
     reasoning: String,
     category: Option<String>,
@@ -767,7 +776,7 @@ let bench = crate::benchmarks::Benchmark {
     token_source: handle.as_ref().map(|h| h.describe()),
     regimes_from_sections: request.regimes_from_sections,
     provider: provider_name,
-    model: request.model.clone(),
+    model: served_model.map(str::to_string).unwrap_or_else(|| request.model.clone()),
     model_label: model_cfg.as_ref().and_then(|m| m.label.clone()),
     mode: "aggregate".into(),
     session,
