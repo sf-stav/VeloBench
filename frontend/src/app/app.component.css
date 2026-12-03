@@ -105,6 +105,24 @@ nav {
 .api-note { font-size: 11px; color: var(--muted); }
 .config-select.inp { width: auto; max-width: 320px; background: #0d1320; }
 
+/* Reload-served-model button next to the topbar model selector. */
+.reload-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  background: #0d1320;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.reload-btn:hover:not(:disabled) { border-color: var(--accent, #4f8cff); color: var(--accent, #4f8cff); }
+.reload-btn:disabled { opacity: 0.5; cursor: default; }
+
 .content { flex: 1; min-height: 0; overflow: hidden; }
 
 /* Favorites dropdown + Run in the top bar */

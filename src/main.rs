@@ -90,7 +90,11 @@ async fn main() -> anyhow::Result<()> {
 
     let http = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(600))
+        // Total per-request budget (connect → response body finished). LLM
+        // generations (including long reasoning streams) may legitimately run
+        // for a long time, so allow a full hour. Individual probes (tokenizer,
+        // corpus, /models) set their own shorter per-request timeouts.
+        .timeout(std::time::Duration::from_secs(3600))
         .build()?;
 
     let app_state = server::AppState {

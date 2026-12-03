@@ -451,7 +451,7 @@ async fn call_helper(
         }
         let mut req = http
             .post(&url)
-            .timeout(std::time::Duration::from_secs(600))
+            .timeout(std::time::Duration::from_secs(3600))
             .json(&body);
         if let Some(k) = &key {
             req = req.bearer_auth(k);

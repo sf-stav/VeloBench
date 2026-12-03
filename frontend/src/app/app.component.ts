@@ -1,10 +1,10 @@
 import { Component, OnInit, AfterViewChecked, ElementRef, ViewChild, computed, signal, effect } from '@angular/core';
 import { RouterOutlet, RouterLink, RouterLinkActive, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { SettingsService } from './services/settings.service';
+import { SettingsService, modelUid } from './services/settings.service';
 import { ChatSessionService } from './services/chat-session.service';
 import { ApiService } from './services/api.service';
-import { TestDef } from './types';
+import { TestDef, ModelConfig } from './types';
 
 interface NavItem {
   path: string;
@@ -59,6 +59,8 @@ export class AppComponent implements OnInit, AfterViewChecked {
   /** Favorite tests for the top-bar dropdown (built-ins and user tests). */
   readonly favs = signal<TestDef[]>([]);
   favSel = '';
+  /** True while the reload button's /models probe is in flight. */
+  readonly reloading = signal(false);
 
   constructor(
     public settingsService: SettingsService,
@@ -155,5 +157,58 @@ export class AppComponent implements OnInit, AfterViewChecked {
     // what the engine actually serves — the provider-ref effect only fires on a
     // provider change, so do it here for every explicit selection.
     void this.settingsService.alignSelectionToServedModel();
+  }
+
+  /** Topbar reload button: probe the active provider's /models. If the engine
+   *  reports EXACTLY one model, select it (adding it to this provider's saved
+   *  models first if it is not there yet, with defaults reasoning=on/low).
+   *  Zero or multiple models (or a failed probe) → do nothing. */
+  async reloadServedModel(): Promise<void> {
+    const provider = this.settingsService.activeProvider();
+    if (!provider) return;
+    const providerId = provider.id;
+
+    this.reloading.set(true);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 10000);
+    let r: { data?: Array<{ id: string }> } | null = null;
+    try {
+      r = await this.api.getModels(providerId, ctrl.signal);
+    } catch {
+      r = null; // engine unreachable → nothing to do
+    } finally {
+      clearTimeout(timer);
+      this.reloading.set(false);
+    }
+
+    // Still the same provider, and exactly one served model?
+    if (this.settingsService.activeProvider()?.id !== providerId) return;
+    const data = r?.data ?? [];
+    if (data.length !== 1) return;
+    const served = data[0]?.id;
+    if (!served) return;
+
+    const cur = this.settingsService.settings().providers.find((x) => x.id === providerId);
+    if (!cur) return;
+
+    const existing = cur.models.find((m) => m.id === served);
+    if (existing) {
+      this.settingsService.setSessionConfig(providerId, modelUid(existing));
+      return;
+    }
+
+    // Not saved under this provider yet: add it with the requested defaults.
+    const mc: ModelConfig = {
+      id: served,
+      uid: `${served}-${Math.random().toString(36).slice(2, 8)}`,
+      params: [],
+      reasoning_enabled: true,
+      reasoning_effort: 'low',
+    };
+    await this.settingsService.upsertModel(providerId, mc);
+    // Re-resolve after the save (settings objects are rebuilt) and select it.
+    const p2 = this.settingsService.settings().providers.find((x) => x.id === providerId);
+    const added = p2?.models.find((m) => m.id === served);
+    if (added) this.settingsService.setSessionConfig(providerId, modelUid(added));
   }
 }

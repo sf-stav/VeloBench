@@ -3,6 +3,18 @@
 High-level release notes for VeloBenchmark. Minor bug fixes and small optimizations are grouped under
 generic language where they aren't individually notable.
 
+## v0.4.5 — topbar reload button; 1 h LLM request timeout
+
+- **Topbar model reload button.** Probes the active provider's `/models`; when the
+  engine is serving exactly one model it is selected (added to the provider's saved
+  models first, with reasoning on / effort low, if not there yet). Zero, multiple,
+  or a failed probe changes nothing.
+- **LLM request timeout raised 10 min → 1 h** (main client and analyze helper), so
+  long reasoning streams are no longer cut off mid-generation. Short probes
+  (tokenizer, corpus, `/models`) keep their own tighter timeouts.
+
+(2026-12-03)
+
 ## v0.4.4 — sessions record the model the engine is actually serving
 
 - **Served-model recording.** Every recorded turn (chat, WS runs, concurrency
