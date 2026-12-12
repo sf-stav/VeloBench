@@ -113,6 +113,12 @@
                 @if (s.reasoningEffort) {
                   <span class="badge r-badge mono" [title]="'Reasoning override: ' + s.reasoningEffort">r:{{ s.reasoningEffort }}</span>
                 }
+                @if (s.doNotMeasureReasoning) {
+                  <span class="badge m-badge mono" title="Do NOT measure reasoning: wait until the closing thinking tag arrives and start measuring from there">no reasoning</span>
+                }
+                @if (s.onlyMeasureReasoning) {
+                  <span class="badge m-badge only mono" title="Only measure reasoning: measure reasoning output and stop measuring when the closing thinking tag arrives">only reasoning</span>
+                }
                 @if ($index > 0 && !readonly_()) {
                   <div class="step-actions">
                     <button class="mini" (click)="moveStep($index, -1)" title="Move up" [disabled]="$index === 1">↑</button>
@@ -152,6 +158,17 @@
                     <option value="xhigh">xhigh</option>
                   </select>
                 </div>
+                <div class="secrow measure-row">
+                  <span class="muted small">measure</span>
+                  <label class="secreset" title="Wait until the closing thinking/reasoning tag arrives (or the reasoning channel ends) and start measuring from there.">
+                    <input type="checkbox" [ngModel]="!!s.doNotMeasureReasoning" (ngModelChange)="setReasoningMeasure($index, 'exclude', $event)" [disabled]="readonly_()" />
+                    <span>Do NOT measure reasoning</span>
+                  </label>
+                  <label class="secreset" title="Measure the reasoning output and stop measuring as soon as the closing thinking/reasoning tag arrives (or answer content begins).">
+                    <input type="checkbox" [ngModel]="!!s.onlyMeasureReasoning" (ngModelChange)="setReasoningMeasure($index, 'only', $event)" [disabled]="readonly_()" />
+                    <span>Only measure reasoning</span>
+                  </label>
+                </div>
                 <div class="secrow" title="Per-step output-token cap (max_tokens): overrides the test-level 'Max output tok'. Empty = inherit.">
                   <span class="muted small">out tok</span>
                   <input class="inp" type="number" min="1" [ngModel]="s.tg" (ngModelChange)="updateStep($index, { tg: toNum($event) })" [disabled]="readonly_()" placeholder="inherit" />
@@ -177,6 +194,17 @@
                     <option value="xhigh">xhigh</option>
                   </select>
                 </div>
+                <div class="secrow measure-row">
+                  <span class="muted small">measure</span>
+                  <label class="secreset" title="Wait until the closing thinking/reasoning tag arrives (or the reasoning channel ends) and start measuring from there.">
+                    <input type="checkbox" [ngModel]="!!s.doNotMeasureReasoning" (ngModelChange)="setReasoningMeasure($index, 'exclude', $event)" [disabled]="readonly_()" />
+                    <span>Do NOT measure reasoning</span>
+                  </label>
+                  <label class="secreset" title="Measure the reasoning output and stop measuring as soon as the closing thinking/reasoning tag arrives (or answer content begins).">
+                    <input type="checkbox" [ngModel]="!!s.onlyMeasureReasoning" (ngModelChange)="setReasoningMeasure($index, 'only', $event)" [disabled]="readonly_()" />
+                    <span>Only measure reasoning</span>
+                  </label>
+                </div>
                 <div class="secrow" title="Per-step output-token cap (max_tokens): overrides the test-level 'Max output tok'. Empty = inherit.">
                   <span class="muted small">out tok</span>
                   <input class="inp" type="number" min="1" [ngModel]="s.tg" (ngModelChange)="updateStep($index, { tg: toNum($event) })" [disabled]="readonly_()" placeholder="inherit" />
@@ -191,6 +219,7 @@
                   <input class="inp" type="number" min="1" [ngModel]="s.tg" (ngModelChange)="updateStep($index, { tg: toNum($event) })" [disabled]="readonly_()" />
                   <span class="muted small mono">{{ (s.depth || 0) + (s.pp || 0) }} tok in · {{ s.tg || 0 }} out</span>
                 </div>
+                <div class="secrow" title="Per-step reasoning override. 'Inherit' uses the model's configured reasoning; 'off' disables it; a level forces that effort.">
                   <span class="muted small">reasoning</span>
                   <select class="inp" style="max-width: 140px" [ngModel]="s.reasoningEffort || ''" (ngModelChange)="updateStep($index, { reasoningEffort: $event })" [disabled]="readonly_()">
                     <option value="">inherit model config</option>
@@ -200,6 +229,18 @@
                     <option value="high">high</option>
                     <option value="xhigh">xhigh</option>
                   </select>
+                </div>
+                <div class="secrow measure-row">
+                  <span class="muted small">measure</span>
+                  <label class="secreset" title="Wait until the closing thinking/reasoning tag arrives (or the reasoning channel ends) and start measuring from there.">
+                    <input type="checkbox" [ngModel]="!!s.doNotMeasureReasoning" (ngModelChange)="setReasoningMeasure($index, 'exclude', $event)" [disabled]="readonly_()" />
+                    <span>Do NOT measure reasoning</span>
+                  </label>
+                  <label class="secreset" title="Measure the reasoning output and stop measuring as soon as the closing thinking/reasoning tag arrives (or answer content begins).">
+                    <input type="checkbox" [ngModel]="!!s.onlyMeasureReasoning" (ngModelChange)="setReasoningMeasure($index, 'only', $event)" [disabled]="readonly_()" />
+                    <span>Only measure reasoning</span>
+                  </label>
+                </div>
               } @else {
                 <div class="ctxrow">
                   <span class="muted small">Fill context with lorem ipsum ·</span>
@@ -213,6 +254,7 @@
                 <div class="secrow" title="Optional prompt appended to the end of the fill payload ('\r\n' + prompt). Empty = fill only.">
                   <textarea class="inp" rows="2" [ngModel]="s.prompt" (ngModelChange)="updateStep($index, { prompt: $event })" [disabled]="readonly_()" placeholder="optional prompt appended after the fill (empty = fill only)"></textarea>
                 </div>
+                <div class="secrow" title="Per-step reasoning override. 'Inherit' uses the model's configured reasoning; 'off' disables it; a level forces that effort.">
                   <span class="muted small">reasoning</span>
                   <select class="inp" style="max-width: 140px" [ngModel]="s.reasoningEffort || ''" (ngModelChange)="updateStep($index, { reasoningEffort: $event })" [disabled]="readonly_()">
                     <option value="">inherit model config</option>
@@ -222,6 +264,18 @@
                     <option value="high">high</option>
                     <option value="xhigh">xhigh</option>
                   </select>
+                </div>
+                <div class="secrow measure-row">
+                  <span class="muted small">measure</span>
+                  <label class="secreset" title="Wait until the closing thinking/reasoning tag arrives (or the reasoning channel ends) and start measuring from there.">
+                    <input type="checkbox" [ngModel]="!!s.doNotMeasureReasoning" (ngModelChange)="setReasoningMeasure($index, 'exclude', $event)" [disabled]="readonly_()" />
+                    <span>Do NOT measure reasoning</span>
+                  </label>
+                  <label class="secreset" title="Measure the reasoning output and stop measuring as soon as the closing thinking/reasoning tag arrives (or answer content begins).">
+                    <input type="checkbox" [ngModel]="!!s.onlyMeasureReasoning" (ngModelChange)="setReasoningMeasure($index, 'only', $event)" [disabled]="readonly_()" />
+                    <span>Only measure reasoning</span>
+                  </label>
+                </div>
                 <div class="secrow" title="Per-step output-token cap (max_tokens): overrides the test-level 'Max output tok'. Empty = inherit.">
                   <span class="muted small">out tok</span>
                   <input class="inp" type="number" min="1" [ngModel]="s.tg" (ngModelChange)="updateStep($index, { tg: toNum($event) })" [disabled]="readonly_()" placeholder="inherit" />

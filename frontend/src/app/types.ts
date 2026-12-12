@@ -397,6 +397,12 @@ export interface TestStep {
   /** Per-step reasoning override: '' inherits the model config, 'off'
    *  disables reasoning, otherwise the effort level (low/medium/high/…). */
   reasoningEffort?: string;
+  /** "Do NOT measure reasoning": wait until the closing thinking tag arrives
+   *  (or reasoning ends) and start measuring from there. */
+  doNotMeasureReasoning?: boolean;
+  /** "Only measure reasoning": measure the reasoning output and stop measuring
+   *  as soon as the closing thinking tag arrives (or answer content begins). */
+  onlyMeasureReasoning?: boolean;
   /** Bench steps (fixed-shape run): corpus tokens of context depth. */
   depth?: number;
   /** Bench steps: measured prompt tokens on top of the depth. */

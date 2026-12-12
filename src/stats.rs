@@ -259,6 +259,16 @@ pub struct StatsEngine {
     finish_reason: Option<String>,
     /// Absolute epoch-ms of begin_run — the run timeline's true t=0.
     started_at_ms: Option<f64>,
+    /// Per-turn reasoning measurement filter (reset to All on begin_run).
+    measure_mode: crate::reasoning_filter::ReasoningMeasure,
+    /// Earliest upstream token arrival timestamp (before any skipped reasoning),
+    /// so ExcludeReasoning keeps true prefill TTFT instead of counting thinking time.
+    raw_first_token_at: Option<f64>,
+    /// Text excluded from measurement during this turn (for exact usage proportioning).
+    unmeasured_text: String,
+    /// Session vector lengths captured at begin_run for rollback on discarded turns.
+    run_start_session_points: usize,
+    run_start_acceptance_raw: usize,
 
     // session-scoped
     session_points: Vec<SessionPoint>,
@@ -311,6 +321,11 @@ impl StatsEngine {
             usage_rejected: None,
             finish_reason: None,
             started_at_ms: None,
+            measure_mode: crate::reasoning_filter::ReasoningMeasure::All,
+            raw_first_token_at: None,
+            unmeasured_text: String::new(),
+            run_start_session_points: 0,
+            run_start_acceptance_raw: 0,
             session_points: Vec::new(),
             max_graph_points: 10000,
             acceptance_raw: Vec::new(),
@@ -518,6 +533,56 @@ impl StatsEngine {
         self.usage_rejected = None;
         self.finish_reason = None;
         self.started_at_ms = Some(now_ms);
+        self.measure_mode = crate::reasoning_filter::ReasoningMeasure::All;
+        self.raw_first_token_at = None;
+        self.unmeasured_text.clear();
+        self.run_start_session_points = self.session_points.len();
+        self.run_start_acceptance_raw = self.acceptance_raw.len();
+    }
+
+    /// Set the reasoning measurement filter for the current run (call after `begin_run`).
+    pub fn set_measure_mode(&mut self, mode: crate::reasoning_filter::ReasoningMeasure) {
+        self.measure_mode = mode;
+    }
+
+    /// Record the earliest upstream token arrival timestamp (including unmeasured
+    /// reasoning tokens) so ExcludeReasoning preserves true prefill TTFT.
+    pub fn note_raw_first_token(&mut self, ts: f64) {
+        if self.raw_first_token_at.is_none() {
+            self.raw_first_token_at = Some(ts);
+        }
+    }
+
+    /// Record text excluded from measurement for usage ratio proportioning.
+    pub fn set_unmeasured_text(&mut self, text: String) {
+        self.unmeasured_text = text;
+    }
+
+    /// Provider finish reason observed so far on the current run.
+    pub fn finish_reason(&self) -> Option<&str> {
+        self.finish_reason.as_deref()
+    }
+
+    /// Roll back tentatively recorded deltas for the current turn (used when
+    /// `OnlyReasoning` tentatively streamed bare content on a non-reasoning turn).
+    pub fn discard_current_run(&mut self) {
+        self.events.clear();
+        self.latency_arr.clear();
+        self.rolling_samples.clear();
+        self.speed_window.clear();
+        self.first_token_at = 0.0;
+        self.last_delta_at = 0.0;
+        self.content.clear();
+        self.reasoning.clear();
+        self.live = LiveStats::default();
+        if self.run_start_session_points <= self.session_points.len() {
+            self.session_points.truncate(self.run_start_session_points);
+            self.session_tokens = self.session_points.iter().map(|p| p.est).sum();
+        }
+        if self.run_start_acceptance_raw <= self.acceptance_raw.len() {
+            self.acceptance_raw.truncate(self.run_start_acceptance_raw);
+        }
+        self.recompute_analytics();
     }
 
     /// Provider finish reason for the current run ("stop"/"length"/…), taken
@@ -574,8 +639,24 @@ impl StatsEngine {
             regime: None,
         });
 
+        if self.first_token_at == 0.0 {
+            self.first_token_at = now_ms;
+            let ttft_at = match self.measure_mode {
+                crate::reasoning_filter::ReasoningMeasure::ExcludeReasoning => {
+                    self.raw_first_token_at.unwrap_or(now_ms)
+                }
+                _ => now_ms,
+            };
+            self.live.ttft_ms = Some((ttft_at - self.req_start).max(0.0));
+        }
+
         // Session aggregation (across turns, continuous time).
-        let point_t = self.session_offset + (now_ms - self.req_start);
+        let point_t = match self.measure_mode {
+            crate::reasoning_filter::ReasoningMeasure::ExcludeReasoning => {
+                self.session_offset + (now_ms - self.first_token_at)
+            }
+            _ => self.session_offset + (now_ms - self.req_start),
+        };
         self.session_points.push(SessionPoint {
             t_ms: point_t,
             gap: session_gap.filter(|g| *g > 0.0),
@@ -592,10 +673,6 @@ impl StatsEngine {
         self.session_tokens += est;
         self.trim_session();
 
-        if self.first_token_at == 0.0 {
-            self.first_token_at = now_ms;
-            self.live.ttft_ms = Some(now_ms - self.req_start);
-        }
         if kind == "reasoning" {
             self.reasoning.push_str(text);
         } else {
@@ -682,7 +759,7 @@ impl StatsEngine {
     }
 
     pub fn finish(&mut self, now_ms: f64) -> GenStats {
-        self.finish_inner(now_ms, None)
+        self.finish_inner(now_ms, None, None)
     }
 
     /// Finalise with EXACT per-chunk token counts (real tokenizer on each
@@ -716,21 +793,113 @@ impl StatsEngine {
             }
             _ => None,
         };
-        self.finish_inner(now_ms, exact)
+        // When a reasoning filter excluded part of the stream, tokenize the
+        // measured and unmeasured halves once as whole strings so provider
+        // `usage.completion_tokens` (which covers both) scales to the measured
+        // portion accurately without BPE boundary overcounting.
+        let subset_whole: Option<(u64, u64)> = if self.measure_mode.is_filtered()
+            && !self.unmeasured_text.is_empty()
+            && !self.events.is_empty()
+        {
+            if let Some(h) = handle {
+                let measured_concat: String = self.events.iter().map(|e| e.text.as_str()).collect();
+                match (h.count(http, &measured_concat).await, h.count(http, &self.unmeasured_text).await) {
+                    (Some(m), Some(u)) => Some((m as u64, u as u64)),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        self.finish_inner(now_ms, exact, subset_whole)
     }
 
-    fn finish_inner(&mut self, now_ms: f64, exact: Option<Vec<u64>>) -> GenStats {
-        let total_ms = now_ms - self.req_start;
-        let decode_ms = if self.first_token_at > 0.0 { now_ms - self.first_token_at } else { total_ms };
-        let ttft = self.live.ttft_ms;
+    fn finish_inner(
+        &mut self,
+        now_ms: f64,
+        exact: Option<Vec<u64>>,
+        subset_whole: Option<(u64, u64)>,
+    ) -> GenStats {
+        use crate::reasoning_filter::ReasoningMeasure;
+        let total_ms = (now_ms - self.req_start).max(0.0);
 
+        // Filtered turn with zero measured events (e.g. ExcludeReasoning when
+        // the model spent its entire budget inside <think>, or OnlyReasoning on
+        // a non-reasoning turn): report an honest zero instead of clamping to 1.
+        if self.events.is_empty() && self.measure_mode.is_filtered() {
+            let stats = GenStats {
+                ttft_ms: None,
+                ttft_ms_measured: None,
+                total_ms,
+                decode_ms: 0.0,
+                prompt_tokens: self.usage_prompt,
+                completion_tokens: 0,
+                accepted_prediction_tokens: self.usage_accepted,
+                rejected_prediction_tokens: self.usage_rejected,
+                content_tokens: 0.0,
+                reasoning_tokens: 0.0,
+                final_tok_s: 0.0,
+                live_avg_tok_s: 0.0,
+                live_min_tok_s: 0.0,
+                live_max_tok_s: 0.0,
+                live_median_tok_s: 0.0,
+                token_events: Vec::new(),
+                usage_completion: self.usage_completion,
+                est_tokens_raw: 0.0,
+                finish_reason: self.finish_reason.clone(),
+                started_at_ms: self.started_at_ms,
+            };
+            self.live = LiveStats::default();
+            self.final_stats = Some(stats.clone());
+            self.recompute_analytics();
+            return stats;
+        }
+
+        let decode_ms = if self.first_token_at > 0.0 { (now_ms - self.first_token_at).max(0.0) } else { total_ms };
         let est_total = self.events.iter().map(|e| e.est_tokens).sum::<f64>().max(1.0);
+
+        // When a reasoning filter excluded part of the stream, `usage_completion`
+        // reported by the provider covers BOTH reasoning and content — never scale
+        // the measured subset up to the full turn total.
+        let effective_usage: Option<f64> = if !self.measure_mode.is_filtered() || self.unmeasured_text.is_empty() {
+            self.usage_completion
+        } else {
+            let explicit_split = match (self.measure_mode, self.usage_completion, self.usage_reasoning_tokens) {
+                (ReasoningMeasure::OnlyReasoning, _, Some(rt)) if rt > 0.0 => Some(rt),
+                (ReasoningMeasure::ExcludeReasoning, Some(uc), Some(rt)) if rt > 0.0 && uc > rt => Some(uc - rt),
+                _ => None,
+            };
+            if let Some(v) = explicit_split {
+                Some(v)
+            } else if let Some((m_whole, u_whole)) = subset_whole {
+                let denom = (m_whole + u_whole) as f64;
+                if denom > 0.0 {
+                    match self.usage_completion {
+                        Some(usage) => Some((usage * (m_whole as f64) / denom).max(1.0)),
+                        None => Some((m_whole as f64).max(1.0)),
+                    }
+                } else {
+                    None
+                }
+            } else {
+                match self.usage_completion {
+                    Some(usage) => {
+                        let unm_est = estimate_tokens(&self.unmeasured_text) * self.live_ratio;
+                        let denom = (est_total + unm_est).max(1.0);
+                        Some((usage * est_total / denom).max(1.0))
+                    }
+                    None => None,
+                }
+            }
+        };
 
         // Per-chunk corrected token counts.
         //   usage present  → exact chunk shape, normalized to sum to usage
         //   exact counts   → used as-is (local tokenizer is ground truth)
         //   neither        → proportional rescale of live estimates (old path)
-        let corrected: Vec<f64> = match (&exact, self.usage_completion) {
+        let corrected: Vec<f64> = match (&exact, effective_usage) {
             (Some(v), Some(usage)) => normalize_to_total(v, usage),
             (Some(v), None) => v.iter().map(|c| *c as f64).collect(),
             (None, Some(usage)) => {
@@ -741,15 +910,21 @@ impl StatsEngine {
         };
         let completion = corrected.iter().sum::<f64>().max(1.0);
 
-        let reasoning_tokens = self.usage_reasoning_tokens.unwrap_or_else(|| {
-            self.events
-                .iter()
-                .zip(&corrected)
-                .filter(|(e, _)| e.kind == "reasoning")
-                .map(|(_, c)| *c)
-                .sum()
-        });
-        let content_tokens = completion - reasoning_tokens;
+        let (reasoning_tokens, content_tokens) = match self.measure_mode {
+            ReasoningMeasure::ExcludeReasoning => (0.0, completion),
+            ReasoningMeasure::OnlyReasoning => (completion, 0.0),
+            ReasoningMeasure::All => {
+                let r = self.usage_reasoning_tokens.unwrap_or_else(|| {
+                    self.events
+                        .iter()
+                        .zip(&corrected)
+                        .filter(|(e, _)| e.kind == "reasoning")
+                        .map(|(_, c)| *c)
+                        .sum()
+                });
+                (r, completion - r)
+            }
+        };
 
         let decode_s = decode_ms / 1000.0;
         let final_tok_s = if decode_s > 0.0 { completion / decode_s } else { 0.0 };
@@ -776,11 +951,19 @@ impl StatsEngine {
         // TTFT correction: SSE batching means the first event usually carries
         // several tokens. Subtract the decode time of the extra first-chunk
         // tokens (uniform-rate assumption) to approximate time-to-FIRST-token.
+        // Skip this correction when ExcludeReasoning took TTFT from an earlier
+        // unmeasured reasoning chunk (not `corrected[0]`).
         let ttft_measured = self.live.ttft_ms;
+        let skip_first_chunk_adj = self.measure_mode == ReasoningMeasure::ExcludeReasoning
+            && self.raw_first_token_at.map(|r| (r - self.first_token_at).abs() > 1e-6).unwrap_or(false);
         let ttft = ttft_measured.map(|t| {
-            let first_chunk = corrected.first().copied().unwrap_or(1.0);
-            let inter_token_ms = if completion > 1.0 { decode_ms / completion } else { 0.0 };
-            (t - (first_chunk - 1.0) * inter_token_ms).max(0.0)
+            if skip_first_chunk_adj {
+                t.max(0.0)
+            } else {
+                let first_chunk = corrected.first().copied().unwrap_or(1.0);
+                let inter_token_ms = if completion > 1.0 { decode_ms / completion } else { 0.0 };
+                (t - (first_chunk - 1.0) * inter_token_ms).max(0.0)
+            }
         });
 
         let stats = GenStats {
@@ -828,7 +1011,10 @@ impl StatsEngine {
         self.final_stats = Some(stats.clone());
 
         // Advance session time base (continuous, no gap) + finalise aggregate.
-        self.session_offset += total_ms;
+        match self.measure_mode {
+            ReasoningMeasure::ExcludeReasoning => self.session_offset += decode_ms,
+            _ => self.session_offset += total_ms,
+        }
         self.recompute_analytics();
         stats
     }
@@ -1253,7 +1439,7 @@ mod tests {
         }
         let est_total: f64 = e.events.iter().map(|ev| ev.est_tokens).sum();
         e.set_usage(Some(est_total), None, None);
-        let st = e.finish_inner(clock, None);
+        let st = e.finish_inner(clock, None, None);
         assert!(
             st.live_max_tok_s < 500.0,
             "final max {} must not explode on the batched chunk",
@@ -1443,6 +1629,132 @@ mod tests {
         e.finish(clock);
         let max = e.analytics().latencies.iter().cloned().fold(0.0f64, f64::max);
         assert!(max < 5000.0, "cross-turn gap leaked into latencies: max={max}");
+    }
+
+    #[test]
+    fn exclude_reasoning_measures_only_content_without_usage_inflation() {
+        use crate::reasoning_filter::{ReasoningGate, ReasoningMeasure};
+
+        let mut e = StatsEngine::new();
+        e.begin_run(1000.0);
+        e.set_measure_mode(ReasoningMeasure::ExcludeReasoning);
+        let mut gate = ReasoningGate::new(ReasoningMeasure::ExcludeReasoning, true);
+
+        // 200 tokens of reasoning over 2 seconds (1000..3000ms), NOT measured.
+        let mut t = 1100.0;
+        for _ in 0..100 {
+            let out = gate.push(t, "", "thinking word ");
+            if let Some(raw) = gate.raw_first_token_at() {
+                e.note_raw_first_token(raw);
+            }
+            assert!(out.measured.is_empty(), "must not measure during reasoning");
+            t += 20.0;
+        }
+        assert_eq!(e.live().tokens, 0.0);
+
+        // 50 tokens of answer content over 1 second (4000..5000ms), measured.
+        t = 4000.0;
+        for _ in 0..50 {
+            let out = gate.push(t, "answer ", "");
+            for (k, s, mts) in out.measured {
+                e.record_delta_raw(k, &s, mts);
+            }
+            t += 20.0;
+        }
+        e.refresh();
+        // Provider reports FULL turn usage (250 total, no reasoning_tokens detail).
+        e.set_usage(Some(250.0), Some(40.0), None);
+        let fin = gate.finish(5000.0, Some("stop"));
+        e.set_unmeasured_text(fin.unmeasured_text);
+        // Pass exact whole counts: 50 measured content tokens, 200 unmeasured reasoning tokens.
+        let g = e.finish_inner(fin.effective_end_ts, Some(vec![1; 50]), Some((50, 200)));
+
+        assert_eq!(g.completion_tokens, 50, "must NOT inflate to full usage 250");
+        assert_eq!(g.reasoning_tokens, 0.0);
+        assert_eq!(g.content_tokens, 50.0);
+        assert!((g.decode_ms - 1000.0).abs() < 1e-6, "decode_ms must span content only: {}", g.decode_ms);
+        assert!((g.final_tok_s - 50.0).abs() < 1e-6, "final_tok_s must be 50 tok/s, got {}", g.final_tok_s);
+        // True prefill TTFT preserved (1100 - 1000 = 100ms), not polluted by 3s of thinking.
+        assert_eq!(g.ttft_ms, Some(100.0));
+        assert!(g.token_events.iter().all(|ev| ev.kind == "content"));
+    }
+
+    #[test]
+    fn only_reasoning_stops_at_close_tag_and_freezes_decode_ms() {
+        use crate::reasoning_filter::{ReasoningGate, ReasoningMeasure};
+
+        let mut e = StatsEngine::new();
+        e.begin_run(1000.0);
+        e.set_measure_mode(ReasoningMeasure::OnlyReasoning);
+        let mut gate = ReasoningGate::new(ReasoningMeasure::OnlyReasoning, true);
+
+        // Open tag + 50 chunks of reasoning over 1000ms (1100..2080ms).
+        let out0 = gate.push(1090.0, "<think>", "");
+        for (k, s, mts) in out0.measured {
+            e.record_delta_raw(k, &s, mts);
+        }
+        let mut t = 1100.0;
+        for _ in 0..50 {
+            let out = gate.push(t, "step ", "");
+            for (k, s, mts) in out.measured {
+                e.record_delta_raw(k, &s, mts);
+            }
+            t += 20.0;
+        }
+        // Closing tag arrives at t=2100ms, followed by 3 seconds of answer content (2100..5100ms).
+        let out_close = gate.push(2100.0, "</think>Answer begins ", "");
+        assert!(out_close.measured.is_empty());
+        for i in 0..100 {
+            let out = gate.push(2130.0 + i as f64 * 30.0, "more answer ", "");
+            assert!(out.measured.is_empty(), "must stop measuring after closing tag");
+        }
+        e.set_usage(Some(200.0), Some(30.0), None);
+        let fin = gate.finish(5100.0, Some("stop"));
+        e.set_unmeasured_text(fin.unmeasured_text);
+        let g = e.finish_inner(fin.effective_end_ts, Some(vec![1; 50]), Some((50, 150)));
+
+        assert_eq!(g.completion_tokens, 50);
+        assert_eq!(g.reasoning_tokens, 50.0);
+        assert_eq!(g.content_tokens, 0.0);
+        // decode_ms = 2080 - 1100 = 980ms (NOT 5100 - 1100 = 4000ms!)
+        assert!((g.decode_ms - 980.0).abs() < 1e-6, "decode_ms leaked post-tag time: {}", g.decode_ms);
+        assert!(g.token_events.iter().all(|ev| ev.kind == "reasoning"));
+    }
+
+    #[test]
+    fn filtered_turn_with_zero_measured_events_reports_zero() {
+        use crate::reasoning_filter::ReasoningMeasure;
+        let mut e = StatsEngine::new();
+        e.begin_run(1000.0);
+        e.set_measure_mode(ReasoningMeasure::ExcludeReasoning);
+        e.set_usage(Some(500.0), Some(20.0), None);
+        let g = e.finish_inner(3000.0, None, None);
+        assert_eq!(g.completion_tokens, 0);
+        assert_eq!(g.final_tok_s, 0.0);
+        assert_eq!(g.decode_ms, 0.0);
+        assert_eq!(g.ttft_ms, None);
+        assert!(g.token_events.is_empty());
+    }
+
+    #[test]
+    fn discard_current_run_preserves_prior_session_points() {
+        use crate::reasoning_filter::ReasoningMeasure;
+        let mut e = StatsEngine::new();
+        let mut clock = 0.0;
+        e.begin_run(clock);
+        feed(&mut e, &mut clock, 10, 30.0);
+        e.finish(clock);
+        let pts_after_turn1 = e.session_points.len();
+        assert_eq!(pts_after_turn1, 10);
+
+        clock += 500.0;
+        e.begin_run(clock);
+        e.set_measure_mode(ReasoningMeasure::OnlyReasoning);
+        feed(&mut e, &mut clock, 5, 30.0);
+        assert_eq!(e.session_points.len(), 15);
+        e.discard_current_run();
+        assert_eq!(e.session_points.len(), 10);
+        assert!(e.events.is_empty());
     }
 }
 

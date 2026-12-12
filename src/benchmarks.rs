@@ -45,6 +45,11 @@ pub struct Benchmark {
     /// reasoning was off).
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+    /// Per-step reasoning measurement filter applied to this turn:
+    /// None = all (default), Some("exclude") = "Do NOT measure reasoning",
+    /// Some("only") = "Only measure reasoning".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_measure: Option<String>,
     /// Lifecycle of this turn: "complete" | "cancelled" (user Stop) | absent
     /// on very old records (treated as complete).
     #[serde(default)]

@@ -49,6 +49,18 @@ pub struct TestStep {
     /// (low / medium / high / xhigh / …).
     #[serde(default, rename = "reasoningEffort")]
     pub reasoning_effort: String,
+    /// "Do NOT measure reasoning": wait until the closing thinking/reasoning
+    /// tag arrives (or the reasoning channel transitions to answer content)
+    /// and start measuring from there. Mutually exclusive with
+    /// `only_measure_reasoning`.
+    #[serde(default, rename = "doNotMeasureReasoning")]
+    pub do_not_measure_reasoning: bool,
+    /// "Only measure reasoning": measure the reasoning output and stop
+    /// measuring as soon as the closing thinking/reasoning tag arrives (or
+    /// answer content begins). Mutually exclusive with
+    /// `do_not_measure_reasoning`.
+    #[serde(default, rename = "onlyMeasureReasoning")]
+    pub only_measure_reasoning: bool,
     /// Result assertion (review M1): a substring the VISIBLE output must
     /// contain. Empty = no assertion.
     #[serde(default, rename = "expect")]
@@ -101,6 +113,11 @@ pub fn validate(t: &TestDef) -> Result<(), String> {
     }
     for (i, s) in t.steps.iter().enumerate() {
         let at = format!("step {}", i + 1);
+        if s.do_not_measure_reasoning && s.only_measure_reasoning {
+            return Err(format!(
+                "{at}: 'Do NOT measure reasoning' and 'Only measure reasoning' cannot both be enabled."
+            ));
+        }
         match s.kind.as_str() {
             "section" => {
                 if s.title.trim().is_empty() {
@@ -191,22 +208,22 @@ pub fn prebuilt() -> Vec<TestDef> {
         steps,
     };
     // Built-in sections reset the context: each one is a separate sub-test.
-    let section = |t: &str| TestStep { kind: "section".into(), title: t.into(), text: String::new(), k: 0, reset: true, depth: 0, pp: 0, tg: 0, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), expect: String::new(), expect_regex: String::new() };
-    let prompt = |t: &str| TestStep { kind: "prompt".into(), title: String::new(), text: t.into(), k: 0, reset: false, depth: 0, pp: 0, tg: 0, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), expect: String::new(), expect_regex: String::new() };
+    let section = |t: &str| TestStep { kind: "section".into(), title: t.into(), text: String::new(), k: 0, reset: true, depth: 0, pp: 0, tg: 0, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), do_not_measure_reasoning: false, only_measure_reasoning: false, expect: String::new(), expect_regex: String::new() };
+    let prompt = |t: &str| TestStep { kind: "prompt".into(), title: String::new(), text: t.into(), k: 0, reset: false, depth: 0, pp: 0, tg: 0, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), do_not_measure_reasoning: false, only_measure_reasoning: false, expect: String::new(), expect_regex: String::new() };
     // Prompt step with a generation budget (max_tokens override).
-    let prompt_tg = |t: &str, tg: u32| TestStep { kind: "prompt".into(), title: String::new(), text: t.into(), k: 0, reset: false, depth: 0, pp: 0, tg, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), expect: String::new(), expect_regex: String::new() };
+    let prompt_tg = |t: &str, tg: u32| TestStep { kind: "prompt".into(), title: String::new(), text: t.into(), k: 0, reset: false, depth: 0, pp: 0, tg, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), do_not_measure_reasoning: false, only_measure_reasoning: false, expect: String::new(), expect_regex: String::new() };
     // Prompt step with a generation budget AND a result assertion.
-    let prompt_expect = |t: &str, tg: u32, expect: &str| TestStep { kind: "prompt".into(), title: String::new(), text: t.into(), k: 0, reset: false, depth: 0, pp: 0, tg, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), expect: expect.into(), expect_regex: String::new() };
+    let prompt_expect = |t: &str, tg: u32, expect: &str| TestStep { kind: "prompt".into(), title: String::new(), text: t.into(), k: 0, reset: false, depth: 0, pp: 0, tg, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), do_not_measure_reasoning: false, only_measure_reasoning: false, expect: expect.into(), expect_regex: String::new() };
     // Prompt step asserting via regex (phrasing-tolerant expectations).
-    let prompt_expect_re = |t: &str, tg: u32, re: &str| TestStep { kind: "prompt".into(), title: String::new(), text: t.into(), k: 0, reset: false, depth: 0, pp: 0, tg, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), expect: String::new(), expect_regex: re.into() };
+    let prompt_expect_re = |t: &str, tg: u32, re: &str| TestStep { kind: "prompt".into(), title: String::new(), text: t.into(), k: 0, reset: false, depth: 0, pp: 0, tg, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), do_not_measure_reasoning: false, only_measure_reasoning: false, expect: String::new(), expect_regex: re.into() };
     // Vision step: ONE image (from the embedded test images) + prompt.
-    let image = |name: &str, prompt: &str, tg: u32| TestStep { kind: "image".into(), title: String::new(), text: String::new(), k: 0, reset: false, depth: 0, pp: 0, tg, exact_tg: false, image: name.into(), prompt: prompt.into(), reasoning_effort: String::new(), expect: String::new(), expect_regex: String::new() };
+    let image = |name: &str, prompt: &str, tg: u32| TestStep { kind: "image".into(), title: String::new(), text: String::new(), k: 0, reset: false, depth: 0, pp: 0, tg, exact_tg: false, image: name.into(), prompt: prompt.into(), reasoning_effort: String::new(), do_not_measure_reasoning: false, only_measure_reasoning: false, expect: String::new(), expect_regex: String::new() };
     // Prompt step with generation budget AND a reasoning override.
-    let prompt_effort = |t: &str, tg: u32, effort: &str| TestStep { kind: "prompt".into(), title: String::new(), text: t.into(), k: 0, reset: false, depth: 0, pp: 0, tg, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: effort.into(), expect: String::new(), expect_regex: String::new() };
-    let context = |k: u32| TestStep { kind: "context".into(), title: String::new(), text: String::new(), k, reset: false, depth: 0, pp: 0, tg: 0, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), expect: String::new(), expect_regex: String::new() };
+    let prompt_effort = |t: &str, tg: u32, effort: &str| TestStep { kind: "prompt".into(), title: String::new(), text: t.into(), k: 0, reset: false, depth: 0, pp: 0, tg, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: effort.into(), do_not_measure_reasoning: false, only_measure_reasoning: false, expect: String::new(), expect_regex: String::new() };
+    let context = |k: u32| TestStep { kind: "context".into(), title: String::new(), text: String::new(), k, reset: false, depth: 0, pp: 0, tg: 0, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), do_not_measure_reasoning: false, only_measure_reasoning: false, expect: String::new(), expect_regex: String::new() };
     // Fixed-shape run: one request with `depth` corpus tokens of
     // context + `pp` measured prompt tokens, generating `tg` tokens.
-    let bench = |depth: u32, pp: u32, tg: u32| TestStep { kind: "bench".into(), title: String::new(), text: String::new(), k: 0, reset: false, depth, pp, tg, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), expect: String::new(), expect_regex: String::new() };
+    let bench = |depth: u32, pp: u32, tg: u32| TestStep { kind: "bench".into(), title: String::new(), text: String::new(), k: 0, reset: false, depth, pp, tg, exact_tg: false, image: String::new(), prompt: String::new(), reasoning_effort: String::new(), do_not_measure_reasoning: false, only_measure_reasoning: false, expect: String::new(), expect_regex: String::new() };
     vec![
         mk(
             "prebuilt-sanity",
@@ -482,4 +499,81 @@ pub fn prebuilt() -> Vec<TestDef> {
             ],
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn minimal_test(step: TestStep) -> TestDef {
+        TestDef {
+            id: "t1".into(),
+            title: "Test".into(),
+            description: String::new(),
+            temperature: None,
+            max_tokens: None,
+            regimes_from_sections: false,
+            prebuilt: false,
+            favorite: false,
+            created_at: String::new(),
+            steps: vec![
+                TestStep {
+                    kind: "section".into(),
+                    title: "S1".into(),
+                    text: String::new(),
+                    k: 0,
+                    depth: 0,
+                    pp: 0,
+                    tg: 0,
+                    exact_tg: false,
+                    image: String::new(),
+                    prompt: String::new(),
+                    reasoning_effort: String::new(),
+                    do_not_measure_reasoning: false,
+                    only_measure_reasoning: false,
+                    expect: String::new(),
+                    expect_regex: String::new(),
+                    reset: false,
+                },
+                step,
+            ],
+        }
+    }
+
+    #[test]
+    fn reasoning_measure_flags_validate_and_roundtrip() {
+        let mut s = TestStep {
+            kind: "prompt".into(),
+            title: String::new(),
+            text: "Hello".into(),
+            k: 0,
+            depth: 0,
+            pp: 0,
+            tg: 0,
+            exact_tg: false,
+            image: String::new(),
+            prompt: String::new(),
+            reasoning_effort: String::new(),
+            do_not_measure_reasoning: true,
+            only_measure_reasoning: false,
+            expect: String::new(),
+            expect_regex: String::new(),
+            reset: false,
+        };
+        assert!(validate(&minimal_test(s.clone())).is_ok());
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"doNotMeasureReasoning\":true"));
+        let back: TestStep = serde_json::from_str(&json).unwrap();
+        assert!(back.do_not_measure_reasoning);
+        assert!(!back.only_measure_reasoning);
+
+        s.do_not_measure_reasoning = false;
+        s.only_measure_reasoning = true;
+        assert!(validate(&minimal_test(s.clone())).is_ok());
+
+        s.do_not_measure_reasoning = true;
+        s.only_measure_reasoning = true;
+        let err = validate(&minimal_test(s)).unwrap_err();
+        assert!(err.contains("cannot both be enabled"), "unexpected err: {err}");
+    }
 }

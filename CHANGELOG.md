@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.4.6 — per-step reasoning-measurement options in Tests
+
+- **"Do NOT measure reasoning" / "Only measure reasoning" per executable step**
+  (Prompt, Context, Bench, Image): exclude reasoning from the measurement window
+  (wait for the closing thinking/reasoning tag or reasoning-to-content channel
+  transition, then start measuring) or measure reasoning only (stop measuring
+  once the closing tag or answer content arrives).
+- **All major families' reasoning formats handled:** separate OpenAI reasoning
+  channels (reasoning_content / reasoning / thinking / thought) and inline tags
+  across families — including tags split across SSE chunks, prompt-prefilled
+  opening tags, and fullwidth variants.
+- **Usage honesty:** full-turn completion_tokens no longer inflate filtered
+  subset counts; decode_ms freezes at the closing tag in only-measure mode;
+  online live-calibration skips filtered turns.
+- 89 unit tests covering 32+ tag formats (streamed char-by-char and
+  single-chunk), Harmony, truncated thinking, HTML inside thinking, Unicode
+  case-folding, subset usage scaling, validation.
+
+(2026-12-12)
 High-level release notes for VeloBenchmark. Minor bug fixes and small optimizations are grouped under
 generic language where they aren't individually notable.
 

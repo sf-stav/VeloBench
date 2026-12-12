@@ -338,6 +338,12 @@ async fn run(mut socket: WebSocket, st: AppState) {
     }
 
     engine.begin_run(now_ms());
+    let measure_mode = crate::reasoning_filter::ReasoningMeasure::from_wire(&request.reasoning_measure);
+    engine.set_measure_mode(measure_mode);
+    let mut gate = crate::reasoning_filter::ReasoningGate::new(
+        measure_mode,
+        stream_req.reasoning_enabled.unwrap_or(true),
+    );
 
     // Live-run registration (broadcast frames for resume subscribers). The
     // user-turn info comes from the request itself so ANY tab of this session
@@ -407,6 +413,7 @@ async fn run(mut socket: WebSocket, st: AppState) {
         }
         let mut merged_content = String::new();
         let mut merged_reasoning = String::new();
+        let mut measured_touched = false;
         let mut ended = false;
         for item in batch {
             match item {
@@ -418,23 +425,27 @@ async fn run(mut socket: WebSocket, st: AppState) {
                     if let Some(r) = &p.finish_reason {
                         engine.set_finish_reason(r);
                     }
-                    if !p.content.is_empty() {
-                        engine.record_delta_raw("content", &p.content, ts);
+                    let gout = gate.push(ts, &p.content, &p.reasoning);
+                    if let Some(raw_t0) = gate.raw_first_token_at() {
+                        engine.note_raw_first_token(raw_t0);
                     }
-                    if !p.reasoning.is_empty() {
-                        engine.record_delta_raw("reasoning", &p.reasoning, ts);
+                    for (kind, text, mts) in gout.measured {
+                        engine.record_delta_raw(kind, &text, mts);
+                        measured_touched = true;
                     }
                     if let Some((c, pr, rt, acc, rej)) = p.usage {
                         engine.set_usage(Some(c), Some(pr), rt);
                         engine.set_usage_spec(acc, rej);
                     }
-                    merged_content.push_str(&p.content);
-                    merged_reasoning.push_str(&p.reasoning);
+                    merged_content.push_str(&gout.ui_content);
+                    merged_reasoning.push_str(&gout.ui_reasoning);
                 }
             }
         }
-        if !merged_content.is_empty() || !merged_reasoning.is_empty() {
+        if measured_touched {
             engine.refresh();
+        }
+        if !merged_content.is_empty() || !merged_reasoning.is_empty() || measured_touched {
             let frame = ServerFrame { payload: Some(server_frame::Payload::Delta(DeltaFrame { content: merged_content.clone(), reasoning: merged_reasoning.clone() })) };
             let sframe = build_stats_frame(&engine);
             // Broadcast to any sockets that resumed this run after a reload;
@@ -474,10 +485,24 @@ async fn run(mut socket: WebSocket, st: AppState) {
     // finish_exact's per-chunk tokenization made Stop appear to hang for
     // minutes after the stream was already stopped. Estimates (snapping to
     // provider usage when it arrived) are plenty for a cancelled partial.
-    let gen = if was_cancelled {
-        engine.finish(end_ts)
+    let fin = gate.finish(end_ts, engine.finish_reason());
+    if fin.discard_measured {
+        engine.discard_current_run();
     } else {
-        engine.finish_exact(&st.http, handle.as_deref(), end_ts).await
+        let mut any_extra = false;
+        for (kind, text, mts) in fin.extra_measured {
+            engine.record_delta_raw(kind, &text, mts);
+            any_extra = true;
+        }
+        if any_extra {
+            engine.refresh();
+        }
+    }
+    engine.set_unmeasured_text(fin.unmeasured_text);
+    let gen = if was_cancelled {
+        engine.finish(fin.effective_end_ts)
+    } else {
+        engine.finish_exact(&st.http, handle.as_deref(), fin.effective_end_ts).await
     };
 
     // No helper-LLM work happens here — by design. The live stats path is a
@@ -491,6 +516,9 @@ async fn run(mut socket: WebSocket, st: AppState) {
     // Online refinement: compare usage against the RAW live estimate sum
     // divided out by the ratio that was applied live — i.e. track the true
     // multiplier of the base heuristic, token-weighted, capped.
+    // Skip calibration refinement on filtered turns so subset measurement
+    // never skews the model's estimate/true ratio against full usage.
+    if !measure_mode.is_filtered() && !fin.skipped_any {
     if let Some(mc) = &model_cfg {
         if let Some(usage_c) = gen.usage_completion().filter(|c| *c >= 1.0) {
             let current_ratio = mc
@@ -568,6 +596,7 @@ async fn run(mut socket: WebSocket, st: AppState) {
             }
         }
     }
+    }
     let done = ServerFrame {
         payload: Some(server_frame::Payload::Done(Done {
             total_ms: gen.total_ms,
@@ -597,8 +626,8 @@ async fn run(mut socket: WebSocket, st: AppState) {
         let _ = l.tx.send(sframe);
         let _ = l.tx.send(done);
     }
-    let out = engine.content().to_string();
-    let reasoning = engine.reasoning().to_string();
+    let out = if measure_mode.is_filtered() { fin.full_content } else { engine.content().to_string() };
+    let reasoning = if measure_mode.is_filtered() { fin.full_reasoning } else { engine.reasoning().to_string() };
     let category = engine.category().map(|s| s.to_string());
     let session = engine.session_id().to_string();
     drop(engine);
@@ -783,6 +812,7 @@ let bench = crate::benchmarks::Benchmark {
     // What was actually used for this run (request wins over model config).
     reasoning_enabled: Some(reasoning_on),
     reasoning_effort,
+    reasoning_measure: if request.reasoning_measure.is_empty() { None } else { Some(request.reasoning_measure.clone()) },
     status: Some(if cancelled { "cancelled".to_string() } else { "complete".to_string() }),
     request_id: if request.request_id.is_empty() { None } else { Some(request.request_id.clone()) },
     // Effective generation budget for this request, when one was set.
@@ -1214,7 +1244,12 @@ pub fn parse_delta(payload: &str) -> Option<ParsedDelta> {
         if let Some(c) = d.get("content") {
             content = string_value(c);
         }
-        if let Some(r) = d.get("reasoning_content").or_else(|| d.get("reasoning")) {
+        if let Some(r) = d
+            .get("reasoning_content")
+            .or_else(|| d.get("reasoning"))
+            .or_else(|| d.get("thinking"))
+            .or_else(|| d.get("thought"))
+        {
             reasoning = string_value(r);
         }
     }
@@ -1451,6 +1486,7 @@ mod tests {
             resume: false,
             expect: "4".into(),
             expect_regex: String::new(),
+            reasoning_measure: "exclude".into(),
         };
         let bytes = req.encode_to_vec();
         let dec = ChatRequest::decode(bytes.as_slice()).unwrap();
@@ -1458,6 +1494,7 @@ mod tests {
         assert_eq!(dec.provider_id, "p1");
         assert_eq!(dec.messages[0].content, "hi");
         assert_eq!(dec.request_id, "req-test-1");
+        assert_eq!(dec.reasoning_measure, "exclude");
         assert!(dec.reset_session);
     }
 

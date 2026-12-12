@@ -31,6 +31,9 @@ export function validateTest(t: TestDef): string | null {
     if (s.type === 'image' && !(s.image ?? '').trim()) {
       return `${at}: an Image step needs an image selected.`;
     }
+    if (s.doNotMeasureReasoning && s.onlyMeasureReasoning) {
+      return `${at}: 'Do NOT measure reasoning' and 'Only measure reasoning' cannot both be enabled.`;
+    }
   }
   if (t.temperature != null && (t.temperature < 0 || t.temperature > 2)) return 'Temperature must be between 0 and 2.';
   if (t.maxTokens != null && t.maxTokens < 1) return 'Max output tokens must be at least 1.';
@@ -241,6 +244,21 @@ export class TestsComponent implements OnInit {
     this.editing.set({ ...e, steps });
   }
 
+  /** Mutually-exclusive toggle for the per-step reasoning measurement options. */
+  setReasoningMeasure(i: number, which: 'exclude' | 'only', checked: boolean): void {
+    if (which === 'exclude') {
+      this.updateStep(i, {
+        doNotMeasureReasoning: checked,
+        onlyMeasureReasoning: checked ? false : !!this.editing()?.steps[i]?.onlyMeasureReasoning,
+      });
+    } else {
+      this.updateStep(i, {
+        onlyMeasureReasoning: checked,
+        doNotMeasureReasoning: checked ? false : !!this.editing()?.steps[i]?.doNotMeasureReasoning,
+      });
+    }
+  }
+
   addStep(type: TestStepType): void {
     const e = this.editing();
     if (!e || this.readonly_()) return;
@@ -319,6 +337,10 @@ export class TestsComponent implements OnInit {
         }
         if (s.tg) base['tg'] = s.tg;
         if (s.reasoningEffort) base['reasoningEffort'] = s.reasoningEffort;
+        if (s.doNotMeasureReasoning) base['doNotMeasureReasoning'] = true;
+        if (s.onlyMeasureReasoning) base['onlyMeasureReasoning'] = true;
+        if (s.expect) base['expect'] = s.expect;
+        if (s.expectRegex) base['expectRegex'] = s.expectRegex;
         return base;
       }),
     };
@@ -353,6 +375,10 @@ export class TestsComponent implements OnInit {
             image: s.image != null ? String(s.image) : undefined,
             prompt: s.prompt != null ? String(s.prompt) : undefined,
             reasoningEffort: s.reasoningEffort != null ? String(s.reasoningEffort) : undefined,
+            doNotMeasureReasoning: s.doNotMeasureReasoning ? true : undefined,
+            onlyMeasureReasoning: s.onlyMeasureReasoning ? true : undefined,
+            expect: s.expect != null ? String(s.expect) : undefined,
+            expectRegex: s.expectRegex != null ? String(s.expectRegex) : undefined,
             reset: !!s.reset,
           }))
         : [],

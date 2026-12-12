@@ -101,6 +101,7 @@ async fn ws_accepts_multi_megabyte_frame() {
         resume: false,
         expect: String::new(),
         expect_regex: String::new(),
+        reasoning_measure: String::new(),
     };
     let bytes = req.encode_to_vec();
     assert!(bytes.len() > 16 * 1024 * 1024, "test payload must exceed the old 16 MiB frame limit");

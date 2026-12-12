@@ -178,6 +178,7 @@ pub enum PlanStep {
         exact_tg: bool,
         temperature: Option<f64>,
         reasoning_effort: String,
+        reasoning_measure: crate::reasoning_filter::ReasoningMeasure,
         /// Bench steps measure a SINGLE stateless request: no history replay.
         stateless: bool,
         /// Result assertions (review M1): expected substring / regex for the
@@ -187,7 +188,7 @@ pub enum PlanStep {
     },
     /// Image step: ONE vision request per worker (image + prompt), then the
     /// barrier applies as usual. A vision error STOPS the whole test.
-    Img { title: String, image: String, prompt: String, tg: u32, reasoning_effort: String, expect: String, expect_regex: String },
+    Img { title: String, image: String, prompt: String, tg: u32, reasoning_effort: String, reasoning_measure: crate::reasoning_filter::ReasoningMeasure, expect: String, expect_regex: String },
 }
 
 #[derive(Default)]
@@ -340,6 +341,7 @@ pub(crate) fn plan_from_test(t: &crate::tests::TestDef) -> Vec<PlanStep> {
                     exact_tg: s.exact_tg,
                     temperature: t.temperature,
                     reasoning_effort: s.reasoning_effort.clone(),
+                    reasoning_measure: crate::reasoning_filter::ReasoningMeasure::from_flags(s.do_not_measure_reasoning, s.only_measure_reasoning),
                     stateless: false,
                     expect: s.expect.clone(),
                     expect_regex: s.expect_regex.clone(),
@@ -357,6 +359,7 @@ pub(crate) fn plan_from_test(t: &crate::tests::TestDef) -> Vec<PlanStep> {
                     exact_tg: s.exact_tg,
                     temperature: t.temperature,
                     reasoning_effort: s.reasoning_effort.clone(),
+                    reasoning_measure: crate::reasoning_filter::ReasoningMeasure::from_flags(s.do_not_measure_reasoning, s.only_measure_reasoning),
                     stateless: false,
                     expect: s.expect.clone(),
                     expect_regex: s.expect_regex.clone(),
@@ -374,6 +377,7 @@ pub(crate) fn plan_from_test(t: &crate::tests::TestDef) -> Vec<PlanStep> {
                     exact_tg: s.exact_tg,
                     temperature: t.temperature,
                     reasoning_effort: s.reasoning_effort.clone(),
+                    reasoning_measure: crate::reasoning_filter::ReasoningMeasure::from_flags(s.do_not_measure_reasoning, s.only_measure_reasoning),
                     // Bench shapes measure ONE request (context+prompt in a
                     // single payload) — stateless, like the single-stream path.
                     stateless: true,
@@ -395,6 +399,7 @@ pub(crate) fn plan_from_test(t: &crate::tests::TestDef) -> Vec<PlanStep> {
                     },
                     tg: eff_tg(s),
                     reasoning_effort: s.reasoning_effort.clone(),
+                    reasoning_measure: crate::reasoning_filter::ReasoningMeasure::from_flags(s.do_not_measure_reasoning, s.only_measure_reasoning),
                     expect: s.expect.clone(),
                     expect_regex: s.expect_regex.clone(),
                 });
@@ -479,6 +484,7 @@ pub async fn start(st: &AppState, req: StartConc) -> Result<ConcRun, String> {
                 exact_tg: false,
                 temperature: None,
                 reasoning_effort: String::new(),
+                reasoning_measure: crate::reasoning_filter::ReasoningMeasure::All,
                 stateless: true,
                 expect: String::new(),
                 expect_regex: String::new(),
@@ -493,8 +499,8 @@ pub async fn start(st: &AppState, req: StartConc) -> Result<ConcRun, String> {
     let plan: Vec<PlanStep> = match req.temperature {
         None => plan,
         Some(t) => plan.into_iter().map(|p| match p {
-            PlanStep::Req { title, prompt, fill_tokens, tg, exact_tg, temperature: _, reasoning_effort, stateless, expect, expect_regex } =>
-                PlanStep::Req { title, prompt, fill_tokens, tg, exact_tg, temperature: Some(t), reasoning_effort, stateless, expect, expect_regex },
+            PlanStep::Req { title, prompt, fill_tokens, tg, exact_tg, temperature: _, reasoning_effort, reasoning_measure, stateless, expect, expect_regex } =>
+                PlanStep::Req { title, prompt, fill_tokens, tg, exact_tg, temperature: Some(t), reasoning_effort, reasoning_measure, stateless, expect, expect_regex },
             other => other,
         }).collect(),
     };
@@ -614,10 +620,10 @@ async fn orchestrator(st: AppState, run_id: String, session: String) {
                 }
                 st.conc.update(&run_id, |r| r.step_title = title.clone());
             }
-            PlanStep::Req { title, prompt, fill_tokens, tg, exact_tg, temperature, reasoning_effort, stateless, expect, expect_regex } => {
+            PlanStep::Req { title, prompt, fill_tokens, tg, exact_tg, temperature, reasoning_effort, reasoning_measure, stateless, expect, expect_regex } => {
                 req_step += 1;
-                let (title, prompt, fill_tokens, tg, exact_tg, temperature, reasoning_effort, stateless, expect, expect_regex) =
-                    (title.clone(), prompt.clone(), *fill_tokens, *tg, *exact_tg, *temperature, reasoning_effort.clone(), *stateless, expect.clone(), expect_regex.clone());
+                let (title, prompt, fill_tokens, tg, exact_tg, temperature, reasoning_effort, reasoning_measure, stateless, expect, expect_regex) =
+                    (title.clone(), prompt.clone(), *fill_tokens, *tg, *exact_tg, *temperature, reasoning_effort.clone(), *reasoning_measure, *stateless, expect.clone(), expect_regex.clone());
                 let title = if repeats > 1 { format!("{title} · rep {rep}/{repeats}") } else { title };
                 st.conc.update(&run_id, |r| {
                     r.step = req_step;
@@ -672,6 +678,7 @@ async fn orchestrator(st: AppState, run_id: String, session: String) {
                         temperature,
                         msgs,
                         reasoning_effort.clone(),
+                        reasoning_measure,
                         expect.clone(),
                         expect_regex.clone(),
                     ));
@@ -704,10 +711,10 @@ async fn orchestrator(st: AppState, run_id: String, session: String) {
                     }
                 }
             }
-            PlanStep::Img { title, image, prompt, tg, reasoning_effort, expect, expect_regex } => {
+            PlanStep::Img { title, image, prompt, tg, reasoning_effort, reasoning_measure, expect, expect_regex } => {
                 req_step += 1;
-                let (title, image, prompt, tg, reasoning_effort, expect, expect_regex) =
-                    (title.clone(), image.clone(), prompt.clone(), *tg, reasoning_effort.clone(), expect.clone(), expect_regex.clone());
+                let (title, image, prompt, tg, reasoning_effort, reasoning_measure, expect, expect_regex) =
+                    (title.clone(), image.clone(), prompt.clone(), *tg, reasoning_effort.clone(), *reasoning_measure, expect.clone(), expect_regex.clone());
                 let title = if repeats > 1 { format!("{title} · rep {rep}/{repeats}") } else { title };
                 st.conc.update(&run_id, |r| {
                     r.step = req_step;
@@ -766,6 +773,7 @@ async fn orchestrator(st: AppState, run_id: String, session: String) {
                         None,
                         msgs,
                         reasoning_effort.clone(),
+                        reasoning_measure,
                         expect.clone(),
                         expect_regex.clone(),
                     ));
@@ -832,6 +840,8 @@ async fn run_step(
     // Per-step reasoning override: "" inherits the model config, "off"
     // disables reasoning, anything else is the effort level.
     reasoning_effort: String,
+    // Per-step reasoning measurement filter (All / ExcludeReasoning / OnlyReasoning).
+    reasoning_measure: crate::reasoning_filter::ReasoningMeasure,
     // Result assertions (review M1): expected substring / regex.
     expect: String,
     expect_regex: String,
@@ -966,6 +976,7 @@ async fn run_step(
         resume: false,
         expect: expect.clone(),
         expect_regex: expect_regex.clone(),
+        reasoning_measure: reasoning_measure.to_wire().into(),
     };
 
     // Exact-by-construction fill (same as the ws path).
@@ -1009,6 +1020,11 @@ async fn run_step(
     engine.set_max_graph_points(settings2.max_graph_points);
     engine.set_split_cap(settings2.intra_token_latency_split_cap_ms);
     engine.begin_run(now_ms());
+    engine.set_measure_mode(reasoning_measure);
+    let mut gate = crate::reasoning_filter::ReasoningGate::new(
+        reasoning_measure,
+        stream_req.reasoning_enabled.unwrap_or(true),
+    );
 
     set_worker(&st, &run_id, idx, |w| w.state = "streaming".into());
 
@@ -1067,12 +1083,12 @@ async fn run_step(
                     if let Some(r) = &p.finish_reason {
                         engine.set_finish_reason(r);
                     }
-                    if !p.content.is_empty() {
-                        engine.record_delta_raw("content", &p.content, ts);
-                        touched = true;
+                    let gout = gate.push(ts, &p.content, &p.reasoning);
+                    if let Some(raw_t0) = gate.raw_first_token_at() {
+                        engine.note_raw_first_token(raw_t0);
                     }
-                    if !p.reasoning.is_empty() {
-                        engine.record_delta_raw("reasoning", &p.reasoning, ts);
+                    for (kind, text, mts) in gout.measured {
+                        engine.record_delta_raw(kind, &text, mts);
                         touched = true;
                     }
                     if let Some((c, pr, rt, acc, rej)) = p.usage {
@@ -1107,16 +1123,30 @@ async fn run_step(
     // run is data, not a silent gap).
     // A Stop must acknowledge fast: cancelled partials skip the per-chunk
     // exact counting (a looping generation holds thousands of chunks).
-    let gen = if stopped {
-        engine.finish(end_ts)
+    let fin = gate.finish(end_ts, engine.finish_reason());
+    if fin.discard_measured {
+        engine.discard_current_run();
     } else {
-        engine.finish_exact(&st.http, handle.as_deref(), end_ts).await
+        let mut any_extra = false;
+        for (kind, text, mts) in fin.extra_measured {
+            engine.record_delta_raw(kind, &text, mts);
+            any_extra = true;
+        }
+        if any_extra {
+            engine.refresh();
+        }
+    }
+    engine.set_unmeasured_text(fin.unmeasured_text);
+    let gen = if stopped {
+        engine.finish(fin.effective_end_ts)
+    } else {
+        engine.finish_exact(&st.http, handle.as_deref(), fin.effective_end_ts).await
     };
     let final_tok_s = Some(gen.final_tok_s);
     let completion = gen.completion_tokens;
     let ttft = gen.ttft_ms;
-    let out = engine.content().to_string();
-    let reasoning = engine.reasoning().to_string();
+    let out = if reasoning_measure.is_filtered() { fin.full_content } else { engine.content().to_string() };
+    let reasoning = if reasoning_measure.is_filtered() { fin.full_reasoning } else { engine.reasoning().to_string() };
     let category = engine.category().map(|s| s.to_string());
     crate::ws::record_turn(
         &st,
@@ -1180,6 +1210,8 @@ mod tests {
             image: String::new(),
             prompt: String::new(),
             reasoning_effort: String::new(),
+            do_not_measure_reasoning: false,
+            only_measure_reasoning: false,
             expect: String::new(),
             expect_regex: String::new(),
             reset: kind == "section",

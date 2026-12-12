@@ -191,6 +191,7 @@ export class ChatSessionService {
       session: 'manual-chat',
       requestId: inflight.requestId,
       resume: true,
+      reasoningMeasure: '',
     });
     const bytes = velobench.ChatRequest.encode(req).finish();
     const ws = this.openWs();
@@ -317,6 +318,7 @@ export class ChatSessionService {
       resetStats?: boolean;
       regimes?: boolean;
       reasoning?: { enabled: boolean; effort: string };
+      reasoningMeasure?: string;
       expect?: string;
       expectRegex?: string;
     },
@@ -366,6 +368,7 @@ export class ChatSessionService {
       requestId: this.requestId,
       expect: opts?.expect ?? '',
       expectRegex: opts?.expectRegex ?? '',
+      reasoningMeasure: opts?.reasoningMeasure ?? '',
     });
     this.pendingReset = false;
     const bytes = velobench.ChatRequest.encode(req).finish();
@@ -743,6 +746,11 @@ export class ChatSessionService {
           section: st.section,
           overrides,
           reasoning,
+          reasoningMeasure: step.doNotMeasureReasoning
+            ? 'exclude'
+            : step.onlyMeasureReasoning
+              ? 'only'
+              : '',
           // No session reset: bench requests are single-message (stateless),
           // and resetting would split the test across VeloBenchmark sessions.
           reset: false,

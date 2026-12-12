@@ -135,6 +135,22 @@ The Tests page (🧪) lists built-in suites and your own tests.
 Test-level settings: **temperature** and **max output tokens** — applied to
 every step unless a step overrides them. Several built-ins demonstrate both.
 
+Per-step reasoning measurement options (available on Prompt, Context, Bench,
+and Image steps; mutually exclusive):
+
+- **Do NOT measure reasoning** — waits until reasoning ends (either the closing
+  thinking/reasoning tag arrives in inline output, or the engine's separate
+  `reasoning_content` / `reasoning` channel finishes and answer content begins)
+  and starts measuring from there.
+- **Only measure reasoning** — measures the reasoning output and stops measuring
+  as soon as the closing thinking/reasoning tag arrives (or answer content
+  begins). Supports all common thinking/reasoning tag formats (`</think>`,
+  `</thinking>`, `</thought>`, `</reasoning>`, `</mm:think>`,
+  `</think:opensource>`, `</seed:think>`, `<|end_of_thought|>`,
+  `<|thought_end|>`, `<|END_THINKING|>`, `<channel|>`, `<|content_text|>`,
+  `[/THINK]`, `◁/think▷`, `<|channel|>final<|message|>`, etc.) including tags
+  split across SSE chunks.
+
 - **Run** — executes the test as a single-stream conversation, live on the
   Chat screen (this is the "manual" mode: realistic timing, one request at a
   time, full history replay between steps).

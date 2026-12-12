@@ -43,6 +43,11 @@ message ChatRequest {
   // and records the verdict on the benchmark.
   string expect = 19;
   string expect_regex = 20;
+  // Per-step reasoning measurement filter (test runner):
+  //   ""        = measure everything (default)
+  //   "exclude" = "Do NOT measure reasoning" (wait until closing think tag)
+  //   "only"    = "Only measure reasoning" (stop measuring at closing think tag)
+  string reasoning_measure = 21;
 }
 
 message ChatMessage {

@@ -65,6 +65,9 @@ export namespace velobench {
 
         /** ChatRequest expectRegex */
         expectRegex?: (string|null);
+
+        /** ChatRequest reasoningMeasure */
+        reasoningMeasure?: (string|null);
     }
 
     /** Represents a ChatRequest. */
@@ -135,6 +138,9 @@ export namespace velobench {
 
         /** ChatRequest expectRegex. */
         public expectRegex: string;
+
+        /** ChatRequest reasoningMeasure. */
+        public reasoningMeasure: string;
 
         /**
          * Creates a new ChatRequest instance using the specified properties.

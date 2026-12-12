@@ -1134,6 +1134,7 @@ pub async fn session_detail(st: &AppState, session: &str) -> Option<serde_json::
                 "rejectedPredTokens": r.usage.as_ref().and_then(|u| u.rejected_prediction_tokens),
                 "reasoningEnabled": r.reasoning_enabled,
                 "reasoningEffort": r.reasoning_effort,
+                "reasoningMeasure": r.reasoning_measure,
                 "sections": sections,
                 // Regime segments with label provenance ("free" | "assisted").
                 "segments": a
@@ -1192,6 +1193,7 @@ mod tests {
             session: "s".into(),
             reasoning_enabled: None,
             reasoning_effort: None,
+            reasoning_measure: None,
             status: None,
             request_id: None,
             gen_budget: None,

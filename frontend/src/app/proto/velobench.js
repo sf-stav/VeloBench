@@ -42,6 +42,7 @@ export const velobench = $root.velobench = (() => {
          * @property {boolean|null} [resume] ChatRequest resume
          * @property {string|null} [expect] ChatRequest expect
          * @property {string|null} [expectRegex] ChatRequest expectRegex
+         * @property {string|null} [reasoningMeasure] ChatRequest reasoningMeasure
          */
 
         /**
@@ -222,6 +223,14 @@ export const velobench = $root.velobench = (() => {
         ChatRequest.prototype.expectRegex = "";
 
         /**
+         * ChatRequest reasoningMeasure.
+         * @member {string} reasoningMeasure
+         * @memberof velobench.ChatRequest
+         * @instance
+         */
+        ChatRequest.prototype.reasoningMeasure = "";
+
+        /**
          * Creates a new ChatRequest instance using the specified properties.
          * @function create
          * @memberof velobench.ChatRequest
@@ -291,6 +300,8 @@ export const velobench = $root.velobench = (() => {
                 writer.uint32(/* id 19, wireType 2 =*/154).string(message.expect);
             if (message.expectRegex != null && Object.hasOwnProperty.call(message, "expectRegex"))
                 writer.uint32(/* id 20, wireType 2 =*/162).string(message.expectRegex);
+            if (message.reasoningMeasure != null && Object.hasOwnProperty.call(message, "reasoningMeasure"))
+                writer.uint32(/* id 21, wireType 2 =*/170).string(message.reasoningMeasure);
             return writer;
         };
 
@@ -425,6 +436,10 @@ export const velobench = $root.velobench = (() => {
                         message.expectRegex = reader.string();
                         break;
                     }
+                case 21: {
+                        message.reasoningMeasure = reader.string();
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -541,6 +556,9 @@ export const velobench = $root.velobench = (() => {
             if (message.expectRegex != null && Object.hasOwnProperty.call(message, "expectRegex"))
                 if (!$util.isString(message.expectRegex))
                     return "expectRegex: string expected";
+            if (message.reasoningMeasure != null && Object.hasOwnProperty.call(message, "reasoningMeasure"))
+                if (!$util.isString(message.reasoningMeasure))
+                    return "reasoningMeasure: string expected";
             return null;
         };
 
@@ -618,6 +636,8 @@ export const velobench = $root.velobench = (() => {
                 message.expect = String(object.expect);
             if (object.expectRegex != null)
                 message.expectRegex = String(object.expectRegex);
+            if (object.reasoningMeasure != null)
+                message.reasoningMeasure = String(object.reasoningMeasure);
             return message;
         };
 
@@ -661,6 +681,7 @@ export const velobench = $root.velobench = (() => {
                 object.resume = false;
                 object.expect = "";
                 object.expectRegex = "";
+                object.reasoningMeasure = "";
             }
             if (message.providerId != null && Object.hasOwnProperty.call(message, "providerId"))
                 object.providerId = message.providerId;
@@ -708,6 +729,8 @@ export const velobench = $root.velobench = (() => {
                 object.expect = message.expect;
             if (message.expectRegex != null && Object.hasOwnProperty.call(message, "expectRegex"))
                 object.expectRegex = message.expectRegex;
+            if (message.reasoningMeasure != null && Object.hasOwnProperty.call(message, "reasoningMeasure"))
+                object.reasoningMeasure = message.reasoningMeasure;
             return object;
         };
 

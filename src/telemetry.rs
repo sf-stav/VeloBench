@@ -941,6 +941,7 @@ async fn finalize_recording(st: &AppState, request_id: &str, _why: &str) -> Resu
             session: session.clone(),
             reasoning_enabled: Some(false),
             reasoning_effort: None,
+            reasoning_measure: None,
             status: Some("complete".into()),
             request_id: None,
             gen_budget: None,

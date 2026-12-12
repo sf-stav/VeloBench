@@ -16,6 +16,7 @@ mod histogram;
 mod models;
 mod proto;
 mod proxy;
+mod reasoning_filter;
 mod report_deck;
 mod report_fmt;
 mod report_view;

@@ -191,6 +191,7 @@ async fn run_single(
                 exact_tg,
                 temperature: _step_temp,
                 reasoning_effort,
+                reasoning_measure,
                 stateless,
                 expect,
                 expect_regex,
@@ -214,7 +215,7 @@ async fn run_single(
                     m
                 };
                 let request = build_request(
-                    provider, model, &session, &section, test, temperature, params, *tg, *exact_tg, reasoning_effort, expect, expect_regex, msgs,
+                    provider, model, &session, &section, test, temperature, params, *tg, *exact_tg, reasoning_effort, *reasoning_measure, expect, expect_regex, msgs,
                 );
                 match execute_turn(st, provider, model_cfg, handle.clone(), request, &session).await {
                     Ok((out, _category)) => {
@@ -229,7 +230,7 @@ async fn run_single(
                     }
                 }
             }
-            crate::concurrent::PlanStep::Img { title, image, prompt, tg, reasoning_effort, expect, expect_regex } => {
+            crate::concurrent::PlanStep::Img { title, image, prompt, tg, reasoning_effort, reasoning_measure, expect, expect_regex } => {
                 let data_url = crate::server::test_image_bytes(image).map(|(bytes, mime)| {
                     use base64::Engine as _;
                     format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
@@ -247,7 +248,7 @@ async fn run_single(
                 };
                 let mut msgs = history.clone();
                 msgs.push(step_msg.clone());
-                let request = build_request(provider, model, &session, &section, test, temperature, params, *tg, false, reasoning_effort, expect, expect_regex, msgs);
+                let request = build_request(provider, model, &session, &section, test, temperature, params, *tg, false, reasoning_effort, *reasoning_measure, expect, expect_regex, msgs);
                 match execute_turn(st, provider, model_cfg, handle.clone(), request, &session).await {
                     Ok((out, _category)) => {
                         history.push(step_msg);
@@ -280,6 +281,7 @@ fn build_request(
     tg: u32,
     exact_tg: bool,
     reasoning_effort: &str,
+    reasoning_measure: crate::reasoning_filter::ReasoningMeasure,
     expect: &str,
     expect_regex: &str,
     messages: Vec<ChatMessage>,
@@ -331,6 +333,7 @@ fn build_request(
         resume: false,
         expect: expect.to_string(),
         expect_regex: expect_regex.to_string(),
+        reasoning_measure: reasoning_measure.to_wire().into(),
     }
 }
 
@@ -375,6 +378,12 @@ async fn execute_turn(
     engine.set_max_graph_points(settings.max_graph_points);
     engine.set_split_cap(settings.intra_token_latency_split_cap_ms);
     engine.begin_run(now_ms());
+    let measure_mode = crate::reasoning_filter::ReasoningMeasure::from_wire(&request.reasoning_measure);
+    engine.set_measure_mode(measure_mode);
+    let mut gate = crate::reasoning_filter::ReasoningGate::new(
+        measure_mode,
+        stream_req.reasoning_enabled.unwrap_or(true),
+    );
 
     let res = match tokio::time::timeout(Duration::from_secs(120), crate::proxy::stream_chat(&st.http, provider, &payload)).await {
         Ok(Ok(res)) => res,
@@ -402,12 +411,12 @@ async fn execute_turn(
                     if let Some(r) = &p.finish_reason {
                         engine.set_finish_reason(r);
                     }
-                    if !p.content.is_empty() {
-                        engine.record_delta_raw("content", &p.content, ts);
-                        touched = true;
+                    let gout = gate.push(ts, &p.content, &p.reasoning);
+                    if let Some(raw_t0) = gate.raw_first_token_at() {
+                        engine.note_raw_first_token(raw_t0);
                     }
-                    if !p.reasoning.is_empty() {
-                        engine.record_delta_raw("reasoning", &p.reasoning, ts);
+                    for (kind, text, mts) in gout.measured {
+                        engine.record_delta_raw(kind, &text, mts);
                         touched = true;
                     }
                     if let Some((c, pr, rt, acc, rej)) = p.usage {
@@ -425,9 +434,23 @@ async fn execute_turn(
         }
     }
 
-    let gen = engine.finish_exact(&st.http, handle.as_deref(), end_ts).await;
-    let out = engine.content().to_string();
-    let reasoning = engine.reasoning().to_string();
+    let fin = gate.finish(end_ts, engine.finish_reason());
+    if fin.discard_measured {
+        engine.discard_current_run();
+    } else {
+        let mut any_extra = false;
+        for (kind, text, mts) in fin.extra_measured {
+            engine.record_delta_raw(kind, &text, mts);
+            any_extra = true;
+        }
+        if any_extra {
+            engine.refresh();
+        }
+    }
+    engine.set_unmeasured_text(fin.unmeasured_text);
+    let gen = engine.finish_exact(&st.http, handle.as_deref(), fin.effective_end_ts).await;
+    let out = if measure_mode.is_filtered() { fin.full_content } else { engine.content().to_string() };
+    let reasoning = if measure_mode.is_filtered() { fin.full_reasoning } else { engine.reasoning().to_string() };
     let category = engine.category().map(|s| s.to_string());
 
     crate::ws::record_turn(
