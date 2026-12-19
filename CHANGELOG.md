@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.4.7 — remote tokenizer servers no longer stall stream finalisation
+
+- **Per-chunk exact counting is skipped for tokenizer servers on another host.**
+  When a model's `tokenizer.json` was served over HTTP from a remote machine,
+  finalising a stream issued one `/tokenize` round trip per generated chunk
+  (thousands for a long answer) and blocked the report for minutes after the
+  generation had already finished. Remote endpoints now fall back to the
+  existing proportional scaling against the provider's `usage.completion_tokens`;
+  a local `tokenizer.json` and a loopback tokenizer server keep exact
+  per-chunk counts.
+- **Docs:** the tokenizer limitation is now stated explicitly (local or
+  loopback gets exact counts, remote uses proportional scaling).
+
+(2026-12-19)
+
 ## v0.4.6 — per-step reasoning-measurement options in Tests
 
 - **"Do NOT measure reasoning" / "Only measure reasoning" per executable step**

@@ -49,7 +49,11 @@ single-binary, zero-dependency tool.
   prompt counts use a local `tokenizer.json` (per model) or probe the
   server's tokenizer. Without either, counts are estimated; a per-model live
   calibration ratio aligns live tok/s with the provider's authoritative
-  usage numbers, but it is still an estimate.
+  usage numbers, but it is still an estimate. Per-chunk exact counting is
+  only performed against a local tokenizer or a loopback tokenizer server:
+  a `/tokenize` endpoint on another host would need one round trip per
+  streamed chunk, so those turns fall back to proportional scaling against
+  the provider's `usage.completion_tokens`.
 - **Context fills are precomputed under one reference tokenizer.** The
   supported context sizes (1K–512K, in powers and a few 3× multiples) are
   baked into the binary at build time and served instantly. Each payload is

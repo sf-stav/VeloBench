@@ -43,6 +43,16 @@ impl TokenizerHandle {
         }
     }
 
+    /// Whether per-chunk exact counting is safe to run sequentially in `finish_exact`.
+    /// Local tokenizers run in-process; remote `/tokenize` endpoints would turn a
+    /// multi-thousand-token stream into thousands of sequential RTT round trips.
+    pub fn allow_per_chunk_exact(&self) -> bool {
+        match self {
+            TokenizerHandle::Local(_) => true,
+            TokenizerHandle::Server { base, .. } => is_loopback_base(base),
+        }
+    }
+
     /// Count tokens of a raw text. Exact for Local and Server modes.
     pub async fn count(&self, http: &reqwest::Client, text: &str) -> Option<u64> {
         match self {
@@ -110,6 +120,28 @@ impl TokenizerHandle {
             }
         }
     }
+}
+
+/// True when `base` points at a loopback host (`localhost`, `127.x.x.x`, `[::1]`).
+pub(crate) fn is_loopback_base(base: &str) -> bool {
+    let rest = base
+        .trim()
+        .strip_prefix("http://")
+        .or_else(|| base.trim().strip_prefix("https://"))
+        .unwrap_or(base.trim());
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if let Some(inner) = host_port.strip_prefix('[') {
+        inner.split(']').next().unwrap_or("")
+    } else {
+        host_port.split(':').next().unwrap_or("")
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .map(|ip| ip.is_loopback())
+        .unwrap_or(false)
 }
 
 /// Per-model tokenizer cache shared across requests.
@@ -404,4 +436,21 @@ async fn download_hf_tokenizer(
     let _ = tokio::fs::write(&path, &bytes).await;
     tracing::info!(hf_id = %hf_id, bytes = bytes.len(), "tokenizer.json downloaded");
     Some(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_loopback_base;
+
+    #[test]
+    fn loopback_base_distinguishes_local_vs_remote() {
+        assert!(is_loopback_base("http://127.0.0.1:9000/v1"));
+        assert!(is_loopback_base("http://127.0.0.2/v1"));
+        assert!(is_loopback_base("http://localhost:9000/v1"));
+        assert!(is_loopback_base("https://LOCALHOST/v1"));
+        assert!(is_loopback_base("http://[::1]:9000/v1"));
+        assert!(!is_loopback_base("http://203.0.113.10:9000/v1"));
+        assert!(!is_loopback_base("http://198.51.100.12:9000/v1"));
+        assert!(!is_loopback_base("https://api.example.com/v1"));
+    }
 }

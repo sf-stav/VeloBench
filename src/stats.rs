@@ -772,11 +772,13 @@ impl StatsEngine {
         handle: Option<&crate::tokenizer::TokenizerHandle>,
         now_ms: f64,
     ) -> GenStats {
-        // Count each chunk exactly. For Local handles this is immediate; for
-        // Server handles it is a /tokenize call per chunk (localhost-cheap).
-        // Very chatty streams fall back to proportional distribution.
+        // Count each chunk exactly when cheap: Local handles run in-process and
+        // loopback Server handles stay fast. Remote Server handles skip per-chunk
+        // `/tokenize` (avoiding thousands of sequential WAN RTT round trips after
+        // the stream has already finished) and fall back to proportional scaling
+        // against `usage.completion_tokens`, matching very chatty streams (>4000).
         let exact: Option<Vec<u64>> = match (handle, self.events.len()) {
-            (Some(h), n) if n > 0 && n <= 4000 => {
+            (Some(h), n) if n > 0 && n <= 4000 && h.allow_per_chunk_exact() => {
                 let mut v = Vec::with_capacity(n);
                 let mut ok = true;
                 for (i, e) in self.events.iter().enumerate() {
